@@ -137,7 +137,7 @@ public:
     void startRssi1mCalibration(uint32_t durationMs = 1500);
     bool isRssi1mCalibrating() const { return rssi1mCalibrating; }
 
-    // Aktualizace CSI detekce pohybu + aktivního round-robin sondování (v MODE_WIFI_DETECTION)
+    // Aktualizace CSI detekce pohybu + aktivního round-robin sondování (v MODE_WIFI_RADAR)
     void update();
 
     // Průběžný výpočet vzdáleností všech připojených telefonů (v QR módu s jemným pingováním)

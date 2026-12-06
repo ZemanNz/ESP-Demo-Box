@@ -10,21 +10,21 @@
 // 1. Struktury pro data spodního panelu
 // ---------------------------------------------------------
 enum AppMode {
-    MODE_MAIN_MENU,
-    MODE_GYRO,
-    MODE_GAME_SNAKE,
-    MODE_GAME_FLAPPY,
-    MODE_2048,
-    MODE_GAME_TETRIS,
-    MODE_VZDALENOST,
-    MODE_CARA,
-    MODE_WIFI_SPOJENI,
-    MODE_WIFI_DETECTION,
-    MODE_SERVA,
-    MODE_DOCS,
-    MODE_BAREVNY,
-    MODE_SVETLO,
-    MODE_SLEEP
+    MODE_MAIN = 0,
+    MODE_GYRO = 1,
+    MODE_DISTANCE = 2,
+    MODE_COLOR = 3,
+    MODE_LIGHT = 4,
+    MODE_LINE_FOLLOWER = 5,
+    MODE_SERVOS = 6,
+    MODE_GAME_SNAKE = 7,
+    MODE_GAME_FLAPPY = 8,
+    MODE_GAME_2048 = 9,
+    MODE_GAME_TETRIS = 10,
+    MODE_WIFI_CONNECT = 11,
+    MODE_WIFI_RADAR = 12,
+    MODE_DOCS = 13,
+    MODE_SLEEP = 14
 };
 #define MODE_SENSORS MODE_GYRO
 

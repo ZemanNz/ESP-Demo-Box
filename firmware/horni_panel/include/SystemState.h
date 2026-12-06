@@ -9,21 +9,21 @@
 // 1. Definice všech možných stavů aplikace (Stavový automat)
 // ---------------------------------------------------------
 enum AppMode {
-    MODE_MAIN_MENU,
-    MODE_GYRO,
-    MODE_GAME_SNAKE,
-    MODE_GAME_FLAPPY,
-    MODE_2048,
-    MODE_GAME_TETRIS,
-    MODE_VZDALENOST,
-    MODE_CARA,
-    MODE_WIFI_SPOJENI,
-    MODE_WIFI_DETECTION,
-    MODE_SERVA,
-    MODE_DOCS,
-    MODE_BAREVNY,
-    MODE_SVETLO,
-    MODE_SLEEP
+    MODE_MAIN = 0,
+    MODE_GYRO = 1,
+    MODE_DISTANCE = 2,
+    MODE_COLOR = 3,
+    MODE_LIGHT = 4,
+    MODE_LINE_FOLLOWER = 5,
+    MODE_SERVOS = 6,
+    MODE_GAME_SNAKE = 7,
+    MODE_GAME_FLAPPY = 8,
+    MODE_GAME_2048 = 9,
+    MODE_GAME_TETRIS = 10,
+    MODE_WIFI_CONNECT = 11,
+    MODE_WIFI_RADAR = 12,
+    MODE_DOCS = 13,
+    MODE_SLEEP = 14
 };
 
 // ---------------------------------------------------------
@@ -173,8 +173,8 @@ private:
 
 public:
     SystemState() {
-        currentMode = MODE_MAIN_MENU;
-        lastMode = MODE_MAIN_MENU;
+        currentMode = MODE_MAIN;
+        lastMode = MODE_MAIN;
         menuCursorIndex = 0;
         infoActive = false;
         infoPage = 0;
@@ -209,7 +209,7 @@ public:
     // -----------------------------------------------------
     
     AppMode getMode() {
-        AppMode mode = MODE_MAIN_MENU;
+        AppMode mode = MODE_MAIN;
         if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
             mode = currentMode;
             xSemaphoreGive(stateMutex);
@@ -218,7 +218,7 @@ public:
     }
 
     AppMode getLastMode() {
-        AppMode mode = MODE_MAIN_MENU;
+        AppMode mode = MODE_MAIN;
         if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
             mode = lastMode;
             xSemaphoreGive(stateMutex);
@@ -892,7 +892,7 @@ extern SystemState globalState;
 ================================================================================
 
 1. ČTENÍ AKTUÁLNÍHO MÓDU (Např. v grafickém vlákně)
-   if (globalState.getMode() == MODE_MAIN_MENU) {
+   if (globalState.getMode() == MODE_MAIN) {
        // Nakresli hlavní menu
    }
 

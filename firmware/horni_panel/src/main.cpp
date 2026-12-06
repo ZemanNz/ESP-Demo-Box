@@ -7,6 +7,8 @@
 #include "UartProtocol.h"
 #include "esp_sleep.h"
 #include "esp_wifi.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "hry/snake.h"
 #include "hry/flappy_bird.h"
 #include "hry/game_2048.h"
@@ -55,6 +57,58 @@ void resetHighScore(const char* key, int &bestScore) {
     gamePrefs.putInt(key, 0);
     gamePrefs.end();
     Serial.printf("[HIGHSCORE] Rekord pro %s byl resetovan na 0!\n", key);
+}
+
+// ---------------------------------------------------------
+// Tajný Dual-Boot Easter Egg: Bezpečné přepnutí na ota_1 (DOOM)
+// Spouštěcí kombinace: SW1 + SW2 + LEFT + RIGHT + CENTER (1.5 s)
+// ---------------------------------------------------------
+static void launchDoomPartition() {
+    Serial.println("[DOOM] Tajna kombinace detekovana -> hledam oddil ota_1...");
+
+    const esp_partition_t* ota1 = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP,
+        ESP_PARTITION_SUBTYPE_APP_OTA_1,
+        nullptr
+    );
+
+    esp_app_desc_t appDesc;
+    bool validImage = (ota1 != nullptr) && (esp_ota_get_partition_description(ota1, &appDesc) == ESP_OK);
+
+    if (!validImage) {
+        Serial.println("[DOOM] Oddil ota_1 neexistuje nebo v nem neni platny DOOM firmware!");
+        gfx.fillRect(20, 82, 280, 76, ST77XX_BLACK);
+        gfx.drawRect(20, 82, 280, 76, ST77XX_RED);
+        gfx.drawTextPartial(42, 98,  "DOOM (ota_1) NENI NAHRANY", ST77XX_RED,    ST77XX_BLACK, 1);
+        gfx.drawTextPartial(42, 118, "Nahraj doom_panel na 0x410000", ST77XX_WHITE, ST77XX_BLACK, 1);
+        gfx.drawTextPartial(42, 136, "Vracim se do Demo-Boxu...", ST77XX_YELLOW, ST77XX_BLACK, 1);
+        delay(1600);
+        return;
+    }
+
+    Serial.printf("[DOOM] Nalezen platny firmware '%s' na ota_1 (0x%06X) -> prepinam boot!\n",
+                  appDesc.project_name, (unsigned)ota1->address);
+
+    esp_err_t err = esp_ota_set_boot_partition(ota1);
+    if (err != ESP_OK) {
+        Serial.printf("[DOOM] Chyba esp_ota_set_boot_partition: %s\n", esp_err_to_name(err));
+        return;
+    }
+
+    // Krátký vizuální přechod na displeji + pípnutí před restartem
+    gfx.clearScreen(ST77XX_BLACK);
+    gfx.fillRect(0, 84, 320, 72, 0x8000);
+    gfx.drawLine(0, 84, 320, 84, ST77XX_RED);
+    gfx.drawLine(0, 156, 320, 156, ST77XX_RED);
+    gfx.drawTextPartial(68, 102, "BOOTING DOOM...", ST77XX_YELLOW, 0x8000, 2);
+    gfx.drawTextPartial(84, 132, "INFO = NAVRAT ZPET", ST77XX_WHITE, 0x8000, 1);
+
+#ifdef ENABLE_BUZZER
+    sensorManager.beep(523, 80, 70);
+#endif
+    Serial.flush();
+    delay(350);
+    esp_restart();
 }
 
 /**
@@ -310,7 +364,7 @@ void Task_WiFi_Web(void *pvParameters) {
             continue;
         }
         webManager.update();
-        vTaskDelay(pdMS_TO_TICKS(currentMode == MODE_WIFI_DETECTION ? 10 : 15));
+        vTaskDelay(pdMS_TO_TICKS(currentMode == MODE_WIFI_RADAR ? 10 : 15));
     }
 }
 
@@ -363,33 +417,33 @@ void Task_Demo_Autopilot(void *pvParameters) {
 
         // 3. Stanovení doby setrvání v daném módu
         int requiredDuration = 15000; // Výchozí doba 15 s
-        if (current == MODE_WIFI_SPOJENI || current == MODE_WIFI_DETECTION) {
+        if (current == MODE_WIFI_CONNECT || current == MODE_WIFI_RADAR) {
             requiredDuration = 35000; // 35 s pro Wi-Fi obrazovky (QR kód, CSI detekce)
-        } else if (current == MODE_GAME_SNAKE || current == MODE_GAME_FLAPPY || current == MODE_2048 || current == MODE_GAME_TETRIS) {
+        } else if (current == MODE_GAME_SNAKE || current == MODE_GAME_FLAPPY || current == MODE_GAME_2048 || current == MODE_GAME_TETRIS) {
             requiredDuration = 25000; // 25 s pro hry
         }
 
         // 4. Automatické cyklické přepnutí na další mód (všech 14 módů včetně her)
         if (timeInMode >= requiredDuration) {
             timeInMode = 0;
-            AppMode nextMode = MODE_MAIN_MENU;
+            AppMode nextMode = MODE_MAIN;
             
             switch (current) {
-                case MODE_MAIN_MENU:      nextMode = MODE_GYRO; break;
-                case MODE_GYRO:           nextMode = MODE_GAME_SNAKE; break;
-                case MODE_GAME_SNAKE:     nextMode = MODE_GAME_FLAPPY; break;
-                case MODE_GAME_FLAPPY:    nextMode = MODE_2048; break;
-                case MODE_2048:           nextMode = MODE_GAME_TETRIS; break;
-                case MODE_GAME_TETRIS:    nextMode = MODE_VZDALENOST; break;
-                case MODE_VZDALENOST:     nextMode = MODE_CARA; break;
-                case MODE_CARA:           nextMode = MODE_WIFI_SPOJENI; break;
-                case MODE_WIFI_SPOJENI:   nextMode = MODE_WIFI_DETECTION; break;
-                case MODE_WIFI_DETECTION: nextMode = MODE_SERVA; break;
-                case MODE_SERVA:          nextMode = MODE_DOCS; break;
-                case MODE_DOCS:           nextMode = MODE_BAREVNY; break;
-                case MODE_BAREVNY:        nextMode = MODE_SVETLO; break;
-                case MODE_SVETLO:         nextMode = MODE_MAIN_MENU; break;
-                default:                  nextMode = MODE_MAIN_MENU; break;
+                case MODE_MAIN:          nextMode = MODE_GYRO; break;
+                case MODE_GYRO:          nextMode = MODE_DISTANCE; break;
+                case MODE_DISTANCE:      nextMode = MODE_COLOR; break;
+                case MODE_COLOR:         nextMode = MODE_LIGHT; break;
+                case MODE_LIGHT:         nextMode = MODE_LINE_FOLLOWER; break;
+                case MODE_LINE_FOLLOWER: nextMode = MODE_SERVOS; break;
+                case MODE_SERVOS:        nextMode = MODE_GAME_SNAKE; break;
+                case MODE_GAME_SNAKE:    nextMode = MODE_GAME_FLAPPY; break;
+                case MODE_GAME_FLAPPY:   nextMode = MODE_GAME_2048; break;
+                case MODE_GAME_2048:     nextMode = MODE_GAME_TETRIS; break;
+                case MODE_GAME_TETRIS:   nextMode = MODE_WIFI_CONNECT; break;
+                case MODE_WIFI_CONNECT:  nextMode = MODE_WIFI_RADAR; break;
+                case MODE_WIFI_RADAR:    nextMode = MODE_DOCS; break;
+                case MODE_DOCS:          nextMode = MODE_MAIN; break;
+                default:                 nextMode = MODE_MAIN; break;
             }
 
             Serial.printf("[DEMO AUTOPILOT] Prepinam na mod: %d (doba: %d s)\n", (int)nextMode, requiredDuration / 1000);
@@ -546,20 +600,20 @@ void Task_Sensors(void *pvParameters) {
 
     // Seznam všech 14 přepínatelných módů (mimo MODE_SLEEP)
     static const AppMode kSelectableModes[] = {
-        MODE_MAIN_MENU,
+        MODE_MAIN,
         MODE_GYRO,
+        MODE_DISTANCE,
+        MODE_COLOR,
+        MODE_LIGHT,
+        MODE_LINE_FOLLOWER,
+        MODE_SERVOS,
         MODE_GAME_SNAKE,
         MODE_GAME_FLAPPY,
-        MODE_2048,
+        MODE_GAME_2048,
         MODE_GAME_TETRIS,
-        MODE_VZDALENOST,
-        MODE_CARA,
-        MODE_WIFI_SPOJENI,
-        MODE_WIFI_DETECTION,
-        MODE_SERVA,
-        MODE_DOCS,
-        MODE_BAREVNY,
-        MODE_SVETLO
+        MODE_WIFI_CONNECT,
+        MODE_WIFI_RADAR,
+        MODE_DOCS
     };
     static const int kNumSelectableModes = sizeof(kSelectableModes) / sizeof(kSelectableModes[0]);
 
@@ -669,14 +723,14 @@ void Task_Sensors(void *pvParameters) {
         }
         lastBtnPressed = isPressed;
 
-        // Přechod do / z MODE_SVETLO: zhasnutí pásku a TCS34725 LED proti rušení světla
+        // Přechod do / z MODE_LIGHT: zhasnutí pásku a TCS34725 LED proti rušení světla
         if (currentMode != prevSensorMode) {
-            if (currentMode == MODE_SVETLO) {
+            if (currentMode == MODE_LIGHT) {
                 uint32_t offLeds[8] = {0};
                 sensorManager.setLedStrip(offLeds, 0);
                 sensorManager.setColorSensorLed(false);
                 sensorManager.readPhotoresistors();
-            } else if (prevSensorMode == MODE_SVETLO && currentMode != MODE_SLEEP) {
+            } else if (prevSensorMode == MODE_LIGHT && currentMode != MODE_SLEEP) {
                 sensorManager.setColorSensorLed(true);
             }
             prevSensorMode = currentMode;
@@ -692,10 +746,11 @@ void Task_Sensors(void *pvParameters) {
         // -------------------------------------------------------------
         switch (currentMode) {
 
+
             // =======================================================
-            case MODE_SLEEP: {
-                vTaskDelay(pdMS_TO_TICKS(100));
-                continue;
+            case MODE_MAIN: {
+                handleClassicSensors(now);
+                break;
             }
 
             // =======================================================
@@ -719,6 +774,46 @@ void Task_Sensors(void *pvParameters) {
                     sensorManager.writeLCD1602(String(l1), String(l2));
                 }
 
+                break;
+            }
+
+
+            // =======================================================
+            case MODE_DISTANCE: {
+                handleClassicSensors(now);
+                break;
+            }
+
+            // =======================================================
+            case MODE_COLOR: {
+                handleClassicSensors(now);
+                break;
+            }
+
+            // =======================================================
+            case MODE_LIGHT: {
+                // Klasické funkce běží, ale horní LED pásek i bílá LED TCS34725 zůstávají vypnuté
+                handleClassicSensors(now, true, false, true);
+                static unsigned long lastLightPhotoRead = 0;
+                if (now - lastLightPhotoRead >= 40) {
+                    lastLightPhotoRead = now;
+                    sensorManager.readPhotoresistors();
+                }
+                break;
+            }
+
+
+            // =======================================================
+            case MODE_LINE_FOLLOWER: {
+                // V módu čáry běží klasické senzory, ale LED pásek vypneme (řídí si ho MODE_LINE_FOLLOWER)
+                handleClassicSensors(now, true, false, true);
+                break;
+            }
+
+
+            // =======================================================
+            case MODE_SERVOS: {
+                handleClassicSensors(now);
                 break;
             }
 
@@ -770,6 +865,7 @@ void Task_Sensors(void *pvParameters) {
                     
                 break;
             }
+
 
             // =======================================================
             case MODE_GAME_FLAPPY: {
@@ -825,8 +921,9 @@ void Task_Sensors(void *pvParameters) {
                 break;
             }
 
+
             // =======================================================
-            case MODE_2048: {
+            case MODE_GAME_2048: {
                 // 1. Znakový LCD 1602 displej (každých 250 ms)
                 if (now - lastLcdUpdate >= 250) {
                     lastLcdUpdate = now;
@@ -869,6 +966,7 @@ void Task_Sensors(void *pvParameters) {
 #endif
                 break;
             }
+
 
             // =======================================================
             case MODE_GAME_TETRIS: {
@@ -915,35 +1013,9 @@ void Task_Sensors(void *pvParameters) {
                 break;
             }
 
-            // =======================================================
-            case MODE_CARA: {
-                // V módu čáry běží klasické senzory, ale LED pásek vypneme (řídí si ho MODE_CARA)
-                handleClassicSensors(now, true, false, true);
-                break;
-            }
 
             // =======================================================
-            case MODE_WIFI_DETECTION: {
-                handleClassicSensors(now);
-                SensorData wifiDetData = globalState.getSensorData();
-                static bool lastWifiDetJoyBtn = false;
-                static unsigned long lastWifiDetTickMs = 0;
-                if (now - lastWifiDetTickMs > 200) {
-                    lastWifiDetJoyBtn = wifiDetData.joyBtn;
-                }
-                lastWifiDetTickMs = now;
-                if (wifiDetData.joyBtn && !lastWifiDetJoyBtn &&
-                    !globalState.isInfoActive() &&
-                    wifiDetData.wifiStationsCount > 0 && !wifiDetData.wifiCsiCalibrating) {
-                    #ifdef ENABLE_BUZZER
-                    sensorManager.beep(2000, 50);
-                    #endif
-                    globalState.requestWifiCalibration();
-                }
-                lastWifiDetJoyBtn = wifiDetData.joyBtn;
-                break;
-            }
-            case MODE_WIFI_SPOJENI: {
+            case MODE_WIFI_CONNECT: {
                 handleClassicSensors(now);
                 SensorData wifiConnData = globalState.getSensorData();
                 static bool lastWifiConnJoyBtn = false;
@@ -963,24 +1035,43 @@ void Task_Sensors(void *pvParameters) {
                 lastWifiConnJoyBtn = wifiConnData.joyBtn;
                 break;
             }
+
             // =======================================================
-            case MODE_SVETLO: {
-                // Klasické funkce běží, ale horní LED pásek i bílá LED TCS34725 zůstávají vypnuté
-                handleClassicSensors(now, true, false, true);
-                static unsigned long lastLightPhotoRead = 0;
-                if (now - lastLightPhotoRead >= 40) {
-                    lastLightPhotoRead = now;
-                    sensorManager.readPhotoresistors();
+            case MODE_WIFI_RADAR: {
+                handleClassicSensors(now);
+                SensorData wifiDetData = globalState.getSensorData();
+                static bool lastWifiDetJoyBtn = false;
+                static unsigned long lastWifiDetTickMs = 0;
+                if (now - lastWifiDetTickMs > 200) {
+                    lastWifiDetJoyBtn = wifiDetData.joyBtn;
                 }
+                lastWifiDetTickMs = now;
+                if (wifiDetData.joyBtn && !lastWifiDetJoyBtn &&
+                    !globalState.isInfoActive() &&
+                    wifiDetData.wifiStationsCount > 0 && !wifiDetData.wifiCsiCalibrating) {
+                    #ifdef ENABLE_BUZZER
+                    sensorManager.beep(2000, 50);
+                    #endif
+                    globalState.requestWifiCalibration();
+                }
+                lastWifiDetJoyBtn = wifiDetData.joyBtn;
                 break;
             }
 
             // =======================================================
-            case MODE_MAIN_MENU:
-            case MODE_VZDALENOST:
-            case MODE_SERVA:
-            case MODE_DOCS:
-            case MODE_BAREVNY:
+            case MODE_DOCS: {
+                handleClassicSensors(now);
+                break;
+            }
+
+            // =======================================================
+            case MODE_SLEEP: {
+                vTaskDelay(pdMS_TO_TICKS(100));
+                continue;
+            }
+
+
+            // =======================================================
             default: {
                 // Kompletní obsluha všech klasických periferií:
                 // - 7-segmentový displej + indikační LEDky (Laser, IR vzdálenost, IR překážka, Ultrazvuk)
@@ -1047,6 +1138,30 @@ void Task_Display_UI(void *pvParameters) {
         bool modeJustChanged = (currentMode != prevDisplayMode);
         prevDisplayMode = currentMode;
 
+        // Tajný Dual-Boot spouštěč DOOM (SW1 + SW2 + LEFT + RIGHT + CENTER po dobu 1.5 s)
+        if (currentMode != MODE_SLEEP) {
+            static unsigned long doomComboStartMs = 0;
+            static unsigned long doomRetryBlockUntilMs = 0;
+            SensorData doomInput = globalState.getSensorData();
+            bool doomComboHeld = doomInput.switch1 && doomInput.switch2 &&
+                                 doomInput.btnDown[BTN_DOWN_LEFT] &&
+                                 doomInput.btnDown[BTN_DOWN_RIGHT] &&
+                                 doomInput.btnDown[BTN_DOWN_CENTER];
+            if (doomComboHeld && (millis() >= doomRetryBlockUntilMs)) {
+                if (doomComboStartMs == 0) {
+                    doomComboStartMs = millis();
+                } else if (millis() - doomComboStartMs >= 1500) {
+                    doomComboStartMs = 0;
+                    doomRetryBlockUntilMs = millis() + 3000;
+                    launchDoomPartition();
+                    prevDisplayMode = MODE_SLEEP; // Vynuti prekresleni, pokud ota_1 chybelo
+                    continue;
+                }
+            } else {
+                doomComboStartMs = 0;
+            }
+        }
+
         // 2. Potřebujeme kompletně překreslit obrazovku? 
         // (Vlajka je true jen těsně po přepnutí stavu nebo stisku tlačítka)
         bool needsFullRedraw = globalState.popUiNeedsUpdate();
@@ -1054,7 +1169,7 @@ void Task_Display_UI(void *pvParameters) {
         // Stav scrollovani a strankovani univerzalniho INFO overlay
         static bool infoWasActive = false;
         static uint8_t infoPrevPage = 0;
-        static AppMode infoPrevMode = MODE_MAIN_MENU;
+        static AppMode infoPrevMode = MODE_MAIN;
         static int infoScrollOffset = 0;
         static int infoPrevScrollOffset = -1;
         static bool infoLastUp = false;
@@ -1104,7 +1219,7 @@ void Task_Display_UI(void *pvParameters) {
                 infoCount = sizeof(kObecne) / sizeof(kObecne[0]);
             } else {
                 switch (currentMode) {
-                    case MODE_MAIN_MENU: {
+                    case MODE_MAIN: {
                         static const InfoLine kLines[] = {
                             {"PREHL.",   "Zive data cidel"},
                             {"POT",      "Klasicke servo"},
@@ -1128,6 +1243,74 @@ void Task_Display_UI(void *pvParameters) {
                             {"JINAK",    "Stejne jak MAIN"},
                         };
                         infoTitle = "GYROSKOP";
+                        infoLines = kLines;
+                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
+                        break;
+                    }
+                    case MODE_DISTANCE: {
+                        static const InfoLine kLines[] = {
+                            {"DISPL.",   "Graf 3 senzoru"},
+                            {"LEFT",     "IR senzor (7sg)"},
+                            {"S",        "Ultrazvuk (7sg)"},
+                            {"RIGHT",    "Laser ToF (7sg)"},
+                            {"JINAK",    "Stejne jak MAIN"},
+                        };
+                        infoTitle = "MERENI VZDAL.";
+                        infoLines = kLines;
+                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
+                        break;
+                    }
+                    case MODE_COLOR: {
+                        static const InfoLine kLines[] = {
+                            {"SENZOR",   "TCS34725 RGBC"},
+                            {"DISPL.",   "RGB + ColorWheel"},
+                            {"PASEK",    "Sviti barvou"},
+                            {"LED RGB",  "Prisvit (PWM)"},
+                            {"TIP",      "Priloz predmet"},
+                            {"JINAK",    "Stejne jak MAIN"},
+                        };
+                        infoTitle = "BAREVNY SENZOR";
+                        infoLines = kLines;
+                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
+                        break;
+                    }
+                    case MODE_LIGHT: {
+                        static const InfoLine kLines[] = {
+                            {"CIDLA",    "2x fotorezistor"},
+                            {"DISPL.",   "Uhel a slunce"},
+                            {"PASEK",    "OFF (bez sumu)"},
+                            {"LED RGB",  "OFF (bez sumu)"},
+                            {"JINAK",    "Stejne jak MAIN"},
+                        };
+                        infoTitle = "SVETELNY MOD";
+                        infoLines = kLines;
+                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
+                        break;
+                    }
+                    case MODE_LINE_FOLLOWER: {
+                        static const InfoLine kLines[] = {
+                            {"SENZOR",   "IR senzor"},
+                            {"DISPL.",   "Detekce povrchu"},
+                            {"PASEK",    "Bila = sviti"},
+                            {nullptr,    "Cerna = zhasne"},
+                            {"JINAK",    "Stejne jak MAIN"},
+                        };
+                        infoTitle = "SLEDOVANI CARY";
+                        infoLines = kLines;
+                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
+                        break;
+                    }
+                    case MODE_SERVOS: {
+                        static const InfoLine kLines[] = {
+                            {"SIMUL.",   "Pohyb robot."},
+                            {nullptr,    "ramene na display"},
+                            {"OVLAD.",   "JOY, tlacitka"},
+                            {nullptr,    "a potenciometr"},
+                            {"POT",      "Klasicke 180st"},
+                            {"SW2/JOY",  "Chytre LX-16A"},
+                            {"lin.poh",    "V modu nehybne"},
+                        };
+                        infoTitle = "OVLADANI SERV";
                         infoLines = kLines;
                         infoCount = sizeof(kLines) / sizeof(kLines[0]);
                         break;
@@ -1161,7 +1344,7 @@ void Task_Display_UI(void *pvParameters) {
                         infoCount = sizeof(kLines) / sizeof(kLines[0]);
                         break;
                     }
-                    case MODE_2048: {
+                    case MODE_GAME_2048: {
                         static const InfoLine kLines[] = {
                             {"POSUN",    "JOY / tlacitka"},
                             {nullptr,    "UP, DOWN, LEFT, RIGHT"},
@@ -1192,33 +1375,7 @@ void Task_Display_UI(void *pvParameters) {
                         infoCount = sizeof(kLines) / sizeof(kLines[0]);
                         break;
                     }
-                    case MODE_VZDALENOST: {
-                        static const InfoLine kLines[] = {
-                            {"DISPL.",   "Graf 3 senzoru"},
-                            {"LEFT",     "IR senzor (7sg)"},
-                            {"S",        "Ultrazvuk (7sg)"},
-                            {"RIGHT",    "Laser ToF (7sg)"},
-                            {"JINAK",    "Stejne jak MAIN"},
-                        };
-                        infoTitle = "MERENI VZDAL.";
-                        infoLines = kLines;
-                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
-                        break;
-                    }
-                    case MODE_CARA: {
-                        static const InfoLine kLines[] = {
-                            {"SENZOR",   "IR senzor"},
-                            {"DISPL.",   "Detekce povrchu"},
-                            {"PASEK",    "Bila = sviti"},
-                            {nullptr,    "Cerna = zhasne"},
-                            {"JINAK",    "Stejne jak MAIN"},
-                        };
-                        infoTitle = "SLEDOVANI CARY";
-                        infoLines = kLines;
-                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
-                        break;
-                    }
-                    case MODE_WIFI_SPOJENI: {
+                    case MODE_WIFI_CONNECT: {
                         static const InfoLine kLines[] = {
                             {"SIT",      "ESP-Demo-Box"},
                             {"WEB",      "192.168.4.1"},
@@ -1234,7 +1391,7 @@ void Task_Display_UI(void *pvParameters) {
                         infoCount = sizeof(kLines) / sizeof(kLines[0]);
                         break;
                     }
-                    case MODE_WIFI_DETECTION: {
+                    case MODE_WIFI_RADAR: {
                         static const InfoLine kLines[] = {
                             {"RADAR",    "Wi-Fi CSI + RSSI"},
                             {"POHYB",    "Rozpozna ze zmen"},
@@ -1249,21 +1406,6 @@ void Task_Display_UI(void *pvParameters) {
                         infoCount = sizeof(kLines) / sizeof(kLines[0]);
                         break;
                     }
-                    case MODE_SERVA: {
-                        static const InfoLine kLines[] = {
-                            {"SIMUL.",   "Pohyb robot."},
-                            {nullptr,    "ramene na display"},
-                            {"OVLAD.",   "JOY, tlacitka"},
-                            {nullptr,    "a potenciometr"},
-                            {"POT",      "Klasicke 180st"},
-                            {"SW2/JOY",  "Chytre LX-16A"},
-                            {"lin.poh",    "V modu nehybne"},
-                        };
-                        infoTitle = "OVLADANI SERV";
-                        infoLines = kLines;
-                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
-                        break;
-                    }
                     case MODE_DOCS: {
                         static const InfoLine kLines[] = {
                             {"DOKUM.",   "Fotky a texty"},
@@ -1273,33 +1415,6 @@ void Task_Display_UI(void *pvParameters) {
                             {"JINAK",    "Stejne jak MAIN"},
                         };
                         infoTitle = "DOKUMENTACE";
-                        infoLines = kLines;
-                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
-                        break;
-                    }
-                    case MODE_BAREVNY: {
-                        static const InfoLine kLines[] = {
-                            {"SENZOR",   "TCS34725 RGBC"},
-                            {"DISPL.",   "RGB + ColorWheel"},
-                            {"PASEK",    "Sviti barvou"},
-                            {"LED RGB",  "Prisvit (PWM)"},
-                            {"TIP",      "Priloz predmet"},
-                            {"JINAK",    "Stejne jak MAIN"},
-                        };
-                        infoTitle = "BAREVNY SENZOR";
-                        infoLines = kLines;
-                        infoCount = sizeof(kLines) / sizeof(kLines[0]);
-                        break;
-                    }
-                    case MODE_SVETLO: {
-                        static const InfoLine kLines[] = {
-                            {"CIDLA",    "2x fotorezistor"},
-                            {"DISPL.",   "Uhel a slunce"},
-                            {"PASEK",    "OFF (bez sumu)"},
-                            {"LED RGB",  "OFF (bez sumu)"},
-                            {"JINAK",    "Stejne jak MAIN"},
-                        };
-                        infoTitle = "SVETELNY MOD";
                         infoLines = kLines;
                         infoCount = sizeof(kLines) / sizeof(kLines[0]);
                         break;
@@ -1388,265 +1503,7 @@ void Task_Display_UI(void *pvParameters) {
         switch (currentMode) {
             
             // =======================================================
-            case MODE_SLEEP: {
-                Serial.println("\n[SYSTEM] Pozadavek na rezim Light Sleep...");
-
-                // 1. Zhasneme TFT displej a vypneme jeho podsvícení
-                gfx.clearScreen(ST77XX_BLACK);
-                #if defined(PIN_TFT_LED) && (PIN_TFT_LED >= 0)
-                    digitalWrite(PIN_TFT_LED, LOW);
-                #endif
-
-                // 2. Vypneme 3x LED diody na horním panelu
-                #ifdef ENABLE_LEDS
-                    sensorManager.setLeds(false, false, false);
-                #endif
-
-                // 3. Zhasneme 8-LED WS2812B pásek a vestavěnou RGB LED na desce ESP32 (GPIO 38)
-                #ifdef ENABLE_WS2812B
-                    uint32_t offLeds[8] = {0};
-                    sensorManager.setLedStrip(offLeds, 0);
-                    sensorManager.setBuiltinRgb(0, 0, 0);
-                #endif
-
-                // 4. Vypneme a bezpečně zajistíme bzučák před spánkem (HIGH = TICHO)
-                #ifdef ENABLE_BUZZER
-                    sensorManager.prepareBuzzerForSleep();
-                #endif
-
-                // 5. Zhasneme 7-segmentový displej
-                #ifdef ENABLE_74HC595
-                    sensorManager.set7Segment(-1);
-                #endif
-
-                // 6. Zhasneme I2C LCD 1602 displej a jeho podsvícení
-                #ifdef ENABLE_LCD1602
-                    sensorManager.setLCDBacklight(false);
-                #endif
-
-                // 7. Zhasneme LED osvětlení barevného senzoru TCS34725
-                #if defined(PIN_TCS_LED) && (PIN_TCS_LED >= 0)
-                    sensorManager.setColorSensorLed(false);
-                #endif
-
-                // 8. Vyčkáme na uvolnění horního tlačítka!
-                // (Uživatel ho před chvílí 1s držel pro uspání, takže pin 47 je v této chvíli stále LOW.
-                // Kdybychom hned povolili wake-up na LOW úroveň, procesor by se v tu stejnou mikrosekundu okamžitě probudil!)
-                Serial.println("[SYSTEM] Cekam na uvolneni tlacitka TOP...");
-                unsigned long waitBtn = millis();
-                #ifdef PIN_BTN1
-                while (digitalRead(PIN_BTN1) == LOW && (millis() - waitBtn < 3000)) {
-                    vTaskDelay(pdMS_TO_TICKS(40));
-                }
-                #endif
-                vTaskDelay(pdMS_TO_TICKS(200)); // Debounce prodleva pro naprostý klid kontaktů
-
-                // 8. Uvedeme přerušení gyroskopu LSM6DS3 do klidu:
-                // Při mačkání tlačítka nebo držení kufru došlo k pohybu, takže pin INT1 (GPIO 45)
-                // mohl sepnout do HIGH. Přečtením registru 0x1B (WAKE_UP_SRC) vyčistíme příznak a shodíme pin do LOW.
-                #ifdef ENABLE_LSM6DS3
-                Wire.beginTransmission(0x6B);
-                Wire.write(0x1B);
-                Wire.endTransmission(false);
-                Wire.requestFrom((uint8_t)0x6B, (uint8_t)1);
-                if (Wire.available()) Wire.read();
-
-                Wire.beginTransmission(0x6A);
-                Wire.write(0x1B);
-                Wire.endTransmission(false);
-                Wire.requestFrom((uint8_t)0x6A, (uint8_t)1);
-                if (Wire.available()) Wire.read();
-
-                #ifdef PIN_IMU_INT
-                int gyroClearTries = 10;
-                while (digitalRead(PIN_IMU_INT) == HIGH && gyroClearTries-- > 0) {
-                    Wire.beginTransmission(0x6B);
-                    Wire.write(0x1B);
-                    Wire.endTransmission(false);
-                    Wire.requestFrom((uint8_t)0x6B, (uint8_t)1);
-                    if (Wire.available()) Wire.read();
-                    vTaskDelay(pdMS_TO_TICKS(10));
-                }
-                g_imuHwInterruptFired = false;
-                #endif
-                #endif
-
-                // 9. Počkáme na bezpečné pozastavení CSI/promiskuitního RX v Core 0 a vypneme Wi-Fi před spánkem
-                #ifdef ENABLE_WIFI_WEB
-                for (int w = 0; w < 30 && !globalState.isWifiSleepPaused(); w++) {
-                    vTaskDelay(pdMS_TO_TICKS(10));
-                }
-                esp_wifi_set_csi(false);
-                esp_wifi_set_promiscuous(false);
-                esp_wifi_stop();
-                vTaskDelay(pdMS_TO_TICKS(50));
-                #endif
-
-                // 10. Vyprázdníme sériové buffery
-                Serial.println("[SYSTEM] Vstupuji do Light Sleep (probuzeni tuknutim prstem do kufru nebo stiskem tlacitka)...");
-                Serial.flush();
-                #ifdef ENABLE_UART_ESP
-                    SerialESP.flush();
-                #endif
-
-
-                // Odeslání informace spodnímu panelu, že přecházíme do spánku
-                TopToBottomPacket sleepPkt;
-                memset(&sleepPkt, 0, sizeof(sleepPkt));
-                sleepPkt.startByte = UART_FRAME_START_TOP_TO_BOTTOM; // 0xAA
-                sleepPkt.currentMode = (uint8_t)MODE_SLEEP;
-                sleepPkt.endByte = UART_FRAME_END; // 0xFE
-                sleepPkt.checksum = calculateChecksum((const uint8_t*)&sleepPkt, sizeof(TopToBottomPacket) - 2);
-
-                SerialESP.write((const uint8_t*)&sleepPkt, sizeof(TopToBottomPacket));
-                SerialESP.flush(); // Počkáme, až všechny bajty fyzicky odejdou z TX pinu do drátu
-                vTaskDelay(pdMS_TO_TICKS(150)); // Krátká pauza, aby to spodní panel stihl zpracovat
-
-                while (SerialESP.available()) {
-                    SerialESP.read();
-                }
-
-                // 11. Nastavení hardwarových zdrojů probuzení:
-                // A) Horní tlačítko (stisk spojí na GND = LOW úroveň)
-                #ifdef PIN_BTN1
-                    gpio_wakeup_enable((gpio_num_t)PIN_BTN1, GPIO_INTR_LOW_LEVEL);
-                #endif
-
-                // B) Gyroskop LSM6DS3 (INT1 – puls HIGH při otřesu/ťuknutí prstem)
-                #ifdef PIN_IMU_INT
-                    gpio_wakeup_enable((gpio_num_t)PIN_IMU_INT, GPIO_INTR_HIGH_LEVEL);
-                #endif
-
-                // C) UART linka (RX) - probuzení od spodního panelu při stisku tlačítka dole
-                #if defined(ENABLE_UART_ESP) && defined(UART_ESP_RX)
-                if (digitalRead(UART_ESP_RX) == HIGH) {
-                    gpio_wakeup_enable((gpio_num_t)UART_ESP_RX, GPIO_INTR_LOW_LEVEL);
-                }
-                #endif
-
-                esp_sleep_enable_gpio_wakeup();
-
-                // 12. VSTUP DO SKUTEČNÉHO LEHKÉHO SPÁNKU
-                esp_light_sleep_start();
-
-                // ===================================================
-                // 13. PROBUZENÍ! (Kód pokračuje okamžitě zde)
-                // ===================================================
-                esp_sleep_wakeup_cause_t duvod = esp_sleep_get_wakeup_cause();
-
-                // Okamžitě odečteme stav pinů a periferií PŘED jakýmikoliv prodlevami:
-                #ifdef PIN_BTN1
-                bool btn1Pressed = (digitalRead(PIN_BTN1) == LOW);
-                #else
-                bool btn1Pressed = false;
-                #endif
-
-                #ifdef PIN_IMU_INT
-                bool imuPinActive = (digitalRead(PIN_IMU_INT) == HIGH);
-                bool imuIsrFired = g_imuHwInterruptFired;
-                // Přečteme registr WAKE_UP_SRC (0x1B) z gyroskopu LSM6DS3
-                uint8_t lsmWakeSrc = 0;
-                Wire.beginTransmission(0x6B);
-                Wire.write(0x1B);
-                Wire.endTransmission(false);
-                Wire.requestFrom((uint8_t)0x6B, (uint8_t)1);
-                if (Wire.available()) lsmWakeSrc = Wire.read();
-                if (lsmWakeSrc == 0) {
-                    Wire.beginTransmission(0x6A);
-                    Wire.write(0x1B);
-                    Wire.endTransmission(false);
-                    Wire.requestFrom((uint8_t)0x6A, (uint8_t)1);
-                    if (Wire.available()) lsmWakeSrc = Wire.read();
-                }
-                bool gyroWoke = imuIsrFired || imuPinActive || ((lsmWakeSrc & 0x0F) != 0);
-                #else
-                bool gyroWoke = false;
-                uint8_t lsmWakeSrc = 0;
-                bool imuIsrFired = false;
-                bool imuPinActive = false;
-                #endif
-
-                #if defined(ENABLE_UART_ESP) && defined(UART_ESP_RX)
-                bool uartActive = (digitalRead(UART_ESP_RX) == LOW) || (SerialESP.available() > 0);
-                #else
-                bool uartActive = false;
-                #endif
-
-                // Okamžitě deaktivujeme wake-up, aby se neopakovalo
-                esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-                #ifdef PIN_BTN1
-                    gpio_wakeup_disable((gpio_num_t)PIN_BTN1);
-                #endif
-                #ifdef PIN_IMU_INT
-                    gpio_wakeup_disable((gpio_num_t)PIN_IMU_INT);
-                #endif
-                #if defined(ENABLE_UART_ESP) && defined(UART_ESP_RX)
-                    gpio_wakeup_disable((gpio_num_t)UART_ESP_RX);
-                #endif
-
-                #ifdef ENABLE_UART_ESP
-                // Okamžitě pošleme probouzecí puls pro spodní panel (probudí ho na GPIO 16)
-                SerialESP.write((uint8_t)0x00);
-                SerialESP.flush();
-                #endif
-
-                // Pokud byl probuzen tlačítkem, počkáme na jeho uvolnění, aby neprokliklo v Menu
-                #ifdef PIN_BTN1
-                if (btn1Pressed) {
-                    while (digitalRead(PIN_BTN1) == LOW) {
-                        vTaskDelay(pdMS_TO_TICKS(20));
-                    }
-                    vTaskDelay(pdMS_TO_TICKS(50));
-                }
-                #endif
-
-                // Znovu zapneme Wi-Fi
-                #ifdef ENABLE_WIFI_WEB
-                esp_wifi_start();
-                #endif
-
-                #if defined(PIN_TFT_LED) && (PIN_TFT_LED >= 0)
-                    digitalWrite(PIN_TFT_LED, HIGH);
-                #endif
-
-                #ifdef ENABLE_BUZZER
-                    sensorManager.restoreBuzzerAfterSleep();
-                #endif
-
-                #ifdef ENABLE_LCD1602
-                    sensorManager.setLCDBacklight(true);
-                #endif
-
-                // Znovu rozsvítíme LED osvětlení barevného senzoru TCS34725
-                #if defined(PIN_TCS_LED) && (PIN_TCS_LED >= 0)
-                    sensorManager.setColorSensorLed(true);
-                #endif
-
-                sensorManager.setLeds(0,1,0);
-
-                Serial.printf("\n[SYSTEM] Probudil jsem se z Light Sleep! (Duvod kod: %d) -> ", (int)duvod);
-                if (gyroWoke) {
-                    Serial.printf("PROBUZENO OTRESEM / TUKNUTIM DO GYROSKOPU! (src=0x%02X, isr=%d, pin=%d)\n",
-                                  lsmWakeSrc, (int)imuIsrFired, (int)imuPinActive);
-                } else if (uartActive || (!btn1Pressed && !gyroWoke)) {
-                    Serial.printf("PROBUZENO ZE SPODNIHO PANELU (UART)! (dostupno bajtu: %d)\n",
-                                  SerialESP.available());
-                } else if (btn1Pressed) {
-                    Serial.println("PROBUZENO STISKEM HORNIHO TLACITKA (GPIO 47)!");
-                } else {
-                    Serial.printf("PROBUZENO JINYM ZDROJEM: %d\n", (int)duvod);
-                }
-
-                // Krátká prodleva na stabilizaci po probuzení
-                vTaskDelay(pdMS_TO_TICKS(100));
-
-                // Vrátíme se do Hlavního Menu
-                globalState.setMode(MODE_MAIN_MENU);
-                break;
-            }
-
-            // =======================================================
-            case MODE_MAIN_MENU: {
+            case MODE_MAIN: {
                 delay = 40; // 25 fps
                 {
                     SensorData data = globalState.getSensorData();
@@ -2164,413 +2021,12 @@ void Task_Display_UI(void *pvParameters) {
             }
 
             // =======================================================
-            // MÓD: BAREVNÝ SENZOR (Návrh 1)
-            // =======================================================
-            case MODE_BAREVNY: {
-                delay = 50; // 20 fps
-                SensorData data = globalState.getSensorData();
-                static uint8_t lastR = 255, lastG = 255, lastB = 255;
-                static int lastSx = -1, lastSy = -1, lastTx = -1, lastTy = -1;
-                
-                uint8_t r8 = data.colorR > 255 ? (data.colorR >> 8) : data.colorR;
-                uint8_t g8 = data.colorG > 255 ? (data.colorG >> 8) : data.colorG;
-                uint8_t b8 = data.colorB > 255 ? (data.colorB >> 8) : data.colorB;
-                
-                // Umístění kruhu nahoru a bez černé kružnice okolo
-                const int cx = 220, cy = 68, radius = 45;
-                const uint16_t rightPanelBg = 0xDEFB; // Klidné světle šedé pozadí
-
-                // A) STATICKÁ MASKA
-                if (needsFullRedraw) {
-                    lastR = 255; lastG = 255; lastB = 255;
-                    lastSx = -1; lastSy = -1; lastTx = -1; lastTy = -1;
-
-                    // Levý panel (oranžovo-béžový 0xFED7, přesně 0 až 119 px)
-                    gfx.fillRect(0, 0, 120, 240, 0xFED7);
-                    
-                    // VELKÝ DVOUŘÁDKOVÝ NADPIS (Velikost 2)
-                    gfx.drawTextPartial(14, 14, "BAREVNY", ST77XX_BLACK, 0xFED7, 2);
-                    gfx.drawTextPartial(20, 34, "SENZOR", ST77XX_BLACK, 0xFED7, 2);
-                    
-                    // Popisky složek R, G, B
-                    gfx.drawTextPartial(10, 85, "R:", ST77XX_BLACK, 0xFED7, 2);
-                    gfx.drawTextPartial(10, 135, "G:", ST77XX_BLACK, 0xFED7, 2);
-                    gfx.drawTextPartial(10, 185, "B:", ST77XX_BLACK, 0xFED7, 2);
-
-                    // Černá předělová a ohraničující čára
-                    gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
-                    gfx.drawLine(120, 0, 120, 239, ST77XX_BLACK);
-
-                    // Pravý horní panel - podklad pro kruh (Y: 1 až 129)
-                    gfx.fillRect(121, 1, 198, 129, rightPanelBg);
-
-                    // Předělová vodorovná linka mezi kruhem a velkým vzorkem
-                    gfx.drawLine(120, 130, 319, 130, ST77XX_BLACK);
-
-                    // Statický barevný kruh (Color Wheel) posunutý nahoru - BEZ černé obvodové kružnice!
-                    gfx.drawColorWheel(cx, cy, radius, false);
-                }
-
-                // B) DYNAMICKÁ ČÁST
-                if (needsFullRedraw || abs((int)r8 - lastR) > 2 || abs((int)g8 - lastG) > 2 || abs((int)b8 - lastB) > 2) {
-                    lastR = r8;
-                    lastG = g8;
-                    lastB = b8;
-
-                    // 1. Čísla na levém panelu (vymezený obdélník, nepřeteče přes X=120)
-                    gfx.fillRect(36, 82, 82, 22, 0xFED7);
-                    gfx.drawTextPartial(38, 85, String(r8), ST77XX_BLACK, 0xFED7, 2);
-
-                    gfx.fillRect(36, 132, 82, 22, 0xFED7);
-                    gfx.drawTextPartial(38, 135, String(g8), ST77XX_BLACK, 0xFED7, 2);
-
-                    gfx.fillRect(36, 182, 82, 22, 0xFED7);
-                    gfx.drawTextPartial(38, 185, String(b8), ST77XX_BLACK, 0xFED7, 2);
-
-                    // 2. Velký vzorek detekované barvy přes celou dolní pravou část (od X: 121 do 319, Y: 131 do 238)
-                    uint16_t sampleColor = gfx.color565(r8, g8, b8);
-                    gfx.fillRect(121, 131, 198, 108, sampleColor);
-
-                    // 3. Výpočet Hue a aktualizace šipky (kruh je nahoře stabilní bez blikání)
-                    float rf = r8 / 255.0f, gf = g8 / 255.0f, bf = b8 / 255.0f;
-                    float maxV = max(rf, max(gf, bf));
-                    float minV = min(rf, min(gf, bf));
-                    float delta = maxV - minV;
-                    float hue = 0.0f;
-
-                    if (delta > 0.02f) {
-                        if (maxV == rf) hue = 60.0f * fmod(((gf - bf) / delta), 6.0f);
-                        else if (maxV == gf) hue = 60.0f * (((bf - rf) / delta) + 2.0f);
-                        else hue = 60.0f * (((rf - gf) / delta) + 4.0f);
-                        if (hue < 0.0f) hue += 360.0f;
-                        
-                        float hueRad = hue * 0.0174532925f;
-                        int tx = cx + (int)(radius * cos(hueRad));
-                        int ty = cy + (int)(radius * sin(hueRad));
-                        
-                        int sx = cx + (int)((radius + 16) * cos(hueRad));
-                        int sy = cy + (int)((radius + 16) * sin(hueRad));
-
-                        // Pokud se pozice šipky změnila, smažeme starou a nakreslíme novou
-                        if (lastSx != sx || lastSy != sy || lastTx != tx || lastTy != ty) {
-                            if (lastSx != -1) {
-                                // Smazání staré šipky barvou podkladu
-                                gfx.drawArrow(lastSx, lastSy, lastTx, lastTy, 7, rightPanelBg);
-                            }
-
-                            // Vykreslení nové šipky černou barvou
-                            gfx.drawArrow(sx, sy, tx, ty, 7, ST77XX_BLACK);
-                            lastSx = sx; lastSy = sy; lastTx = tx; lastTy = ty;
-                        }
-                    } else {
-                        // Nízká saturace / černá / bílá -> šipku případně smažeme
-                        if (lastSx != -1) {
-                            gfx.drawArrow(lastSx, lastSy, lastTx, lastTy, 7, rightPanelBg);
-                            lastSx = -1; lastSy = -1; lastTx = -1; lastTy = -1;
-                        }
-                    }
-                }
-                break;
-            }
-
-            // =======================================================
-            // MÓD: SVĚTELNÝ MÓD (Varianta 1A: Klasický oblouk — Čistý)
-            // =======================================================
-            case MODE_SVETLO: {
-                delay = 40; // ~25 fps plynulé vykreslování přes PSRAM double-buffer
-                SensorData data = globalState.getSensorData();
-                static float smoothL = 0.0f;
-                static float smoothR = 0.0f;
-                static bool lightEmaInit = false;
-
-                float rawL = (float)constrain((int)data.photo1, 0, 4095);
-                float rawR = (float)constrain((int)data.photo2, 0, 4095);
-                if (modeJustChanged || needsFullRedraw || !lightEmaInit) {
-                    smoothL = rawL;
-                    smoothR = rawR;
-                    lightEmaInit = true;
-                } else {
-                    const float kEmaAlpha = 0.25f;
-                    smoothL += kEmaAlpha * (rawL - smoothL);
-                    smoothR += kEmaAlpha * (rawR - smoothR);
-                }
-
-                gfx.drawLightMode(
-                    (uint16_t)constrain((int)data.photo1, 0, 4095),
-                    (uint16_t)constrain((int)data.photo2, 0, 4095),
-                    smoothL,
-                    smoothR,
-                    millis(),
-                    needsFullRedraw
-                );
-                break;
-            }
-
-            // =======================================================
-            case MODE_2048: {
-                delay = 50;
-                SensorData data = globalState.getSensorData();
-                static bool g2048_lastBtn[5] = {false, false, false, false, false};
-                static bool g2048_lastJoyBtn = false;
-                static unsigned long lastG2048Action = 0;
-                static unsigned long lastAuto2048 = 0;
-                static unsigned long g2048_joyBtnHoldTime = 0;
-                static bool g2048_resetTriggered = false;
-                static GameAudioTracker g2048Audio;
-                unsigned long now2048 = millis();
-
-                if (needsFullRedraw) {
-                    g2048.reset();
-                    g2048.setBestScore(bestScore2048);
-                    g2048.pohyb = true; // Vynutíme první vykreslení po startu hry
-                    g2048Audio.sync(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
-                    lastG2048Action = now2048;
-                }
-
-                bool userAction = false;
-
-                // Podržením joysticku (>= 400 ms) se kdykoliv resetuje hra 2048
-                if (data.joyBtn) {
-                    if (g2048_joyBtnHoldTime == 0) {
-                        g2048_joyBtnHoldTime = now2048;
-                        g2048_resetTriggered = false;
-                    } else if (!g2048_resetTriggered && !data.btnDown[BTN_DOWN_CENTER] && (now2048 - g2048_joyBtnHoldTime >= 400)) {
-                        g2048.reset();
-                        g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
-                        g2048.pohyb = true;
-                        g2048_resetTriggered = true;
-                        lastG2048Action = now2048;
-                    }
-                } else {
-                    g2048_joyBtnHoldTime = 0;
-                    g2048_resetTriggered = false;
-                }
-
-                // Reset rekordu 2048 při současném stisku CENTER a JOYSTICKU:
-                bool combo2048 = data.btnDown[BTN_DOWN_CENTER] && data.joyBtn;
-                if (g2048Audio.handleHighScoreReset(combo2048, "2048", bestScore2048)) {
-                    g2048.setBestScore(bestScore2048);
-                    g2048.pohyb = true;
-                } else if (!combo2048 && data.joyBtn && !g2048_lastJoyBtn) {
-                    // Stisk samotného joysticku restartuje hru
-                    g2048.reset();
-                    g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
-                    g2048.pohyb = true;
-                }
-                g2048_lastJoyBtn = data.joyBtn;
-
-                // AI Autopilot na přepínači Switch 1 (krok každých 180 ms)
-                if (data.switch1) {
-                    if (now2048 - lastAuto2048 >= 180) {
-                        lastAuto2048 = now2048;
-                        g2048.autoStep();
-                        g2048.pohyb = true;
-                    }
-                } else {
-                    // Ovládání tlačítky (D-Pad / 5 tlačítek): UP, DOWN, LEFT, RIGHT, a CENTER (Reset)
-                    if (data.btnDown[BTN_DOWN_UP] && !g2048_lastBtn[BTN_DOWN_UP])          { g2048.moveUp();    userAction = true; }
-                    if (data.btnDown[BTN_DOWN_DOWN] && !g2048_lastBtn[BTN_DOWN_DOWN])      { g2048.moveDown();  userAction = true; }
-                    if (data.btnDown[BTN_DOWN_LEFT] && !g2048_lastBtn[BTN_DOWN_LEFT])      { g2048.moveLeft();  userAction = true; }
-                    if (data.btnDown[BTN_DOWN_RIGHT] && !g2048_lastBtn[BTN_DOWN_RIGHT])    { g2048.moveRight(); userAction = true; }
-                    if (data.btnDown[BTN_DOWN_CENTER] && !g2048_lastBtn[BTN_DOWN_CENTER] && !data.joyBtn) {
-                        g2048.reset();
-                        g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
-                        userAction = true;
-                    }
-
-                    // Ovládání analogovým joystickem: Y < 1200 = Nahoru, Y > 2800 = Dolů, X < 1200 = Vlevo, X > 2800 = Vpravo
-                    static bool joyMoved = false;
-                    if (data.joyY < 1200 && !joyMoved)      { g2048.moveUp();    joyMoved = true; userAction = true; }
-                    else if (data.joyY > 2800 && !joyMoved) { g2048.moveDown();  joyMoved = true; userAction = true; }
-                    else if (data.joyX < 1200 && !joyMoved) { g2048.moveLeft();  joyMoved = true; userAction = true; }
-                    else if (data.joyX > 2800 && !joyMoved) { g2048.moveRight(); joyMoved = true; userAction = true; }
-                    else if (data.joyX >= 1200 && data.joyX <= 2800 && data.joyY >= 1200 && data.joyY <= 2800) {
-                        joyMoved = false;
-                    }
-
-                    if (userAction) {
-                        lastG2048Action = now2048;
-                    }
-
-                    for (int i = 0; i < 5; i++) g2048_lastBtn[i] = data.btnDown[i];
-                }
-                
-                // Překreslí se POUZE když si hra vyžádá překreslení (tzn. změnil se stav)
-                if (g2048.pohyb) {
-                    if (!data.switch1) {
-                        checkAndUpdateHighScore("2048", g2048.getScore(), bestScore2048);
-                    }
-                    g2048.setBestScore(bestScore2048);
-                    g2048.draw();
-                    g2048.pohyb = false; // Sníme flag, abychom nekreslili pořád
-                }
-                g2048Audio.update(g2048.getScore(), g2048.getState() == G2048_GAME_OVER,
-                                  data.switch1, GameAudioTracker::SCORE_NONE);
-                break;
-            }
-
-            // =======================================================
-            // MÓD: HRA TETRIS (Následuje po 2048)
-            // =======================================================
-            case MODE_GAME_TETRIS: {
-                delay = 20; // 50 Hz smyčka pro plynulé čtení tlačítek
-                SensorData data = globalState.getSensorData();
-                static bool tetris_lastBtn[5] = {false, false, false, false, false};
-                static bool tetris_lastJoyBtn = false;
-                static unsigned long casPoslednihoKroku = 0;
-                static unsigned long lastMoveXTime = 0;
-                static int lastDirX = 0;
-                static unsigned long lastDownTime = 0;
-                static bool wasDownHeld = false;
-                static bool lastUpState = false;
-                static unsigned long tetris_joyBtnHoldTime = 0;
-                static bool tetris_resetTriggered = false;
-                static GameAudioTracker tetrisAudio;
-                unsigned long aktualniCas = millis();
-
-                if (needsFullRedraw) {
-                    tetris.reset();
-                    casPoslednihoKroku = aktualniCas;
-                    lastMoveXTime = 0;
-                    lastDirX = 0;
-                    lastDownTime = 0;
-                    wasDownHeld = false;
-                    lastUpState = false;
-                    tetrisAudio.sync(tetris.getScore(), tetris.isGameOver());
-                    tetris.draw();
-                }
-
-                // Podržením joysticku (>= 400 ms) se kdykoliv resetuje hra Tetris
-                if (data.joyBtn) {
-                    if (tetris_joyBtnHoldTime == 0) {
-                        tetris_joyBtnHoldTime = aktualniCas;
-                        tetris_resetTriggered = false;
-                    } else if (!tetris_resetTriggered && !data.btnDown[BTN_DOWN_CENTER] && (aktualniCas - tetris_joyBtnHoldTime >= 400)) {
-                        tetris.reset();
-                        casPoslednihoKroku = aktualniCas;
-                        tetris_resetTriggered = true;
-                        tetrisAudio.triggerRestart(tetris.getScore(), tetris.isGameOver());
-                        tetris.draw();
-                    }
-                } else {
-                    tetris_joyBtnHoldTime = 0;
-                    tetris_resetTriggered = false;
-                }
-
-                // Reset rekordu při současném stisku tlačítka CENTER a JOYSTICKU
-                bool comboTetris = data.btnDown[BTN_DOWN_CENTER] && data.joyBtn;
-                if (tetrisAudio.handleHighScoreReset(comboTetris, "tetris", bestScoreTetris)) {
-                    tetris.draw();
-                } else if (!comboTetris && data.joyBtn && !tetris_lastJoyBtn) {
-                    // Pouze stisk joysticku samotného restartuje hru
-                    tetris.reset();
-                    casPoslednihoKroku = aktualniCas;
-                    tetrisAudio.triggerRestart(tetris.getScore(), tetris.isGameOver());
-                    tetris.draw();
-                }
-                tetris_lastJoyBtn = data.joyBtn;
-
-                bool userMove = false;
-
-                // 1. Horizontální pohyb (Doleva / Doprava) - plynulé opakování při držení (DAS)
-                int currentDirX = 0;
-                if (data.joyX < 1200 || data.btnDown[BTN_DOWN_LEFT]) {
-                    currentDirX = -1;
-                } else if (data.joyX > 2800 || data.btnDown[BTN_DOWN_RIGHT]) {
-                    currentDirX = 1;
-                }
-
-                if (currentDirX != 0) {
-                    if (currentDirX != lastDirX) {
-                        // Okamžitý první krok při vychýlení
-                        if (currentDirX == -1) tetris.moveLeft();
-                        else tetris.moveRight();
-                        userMove = true;
-                        lastDirX = currentDirX;
-                        lastMoveXTime = aktualniCas + 170; // Úvodní zpoždění před opakováním
-                    } else if (aktualniCas >= lastMoveXTime) {
-                        // Plynulý posun během držení každých 75 ms bez nutnosti vracet joystick do nuly
-                        if (currentDirX == -1) tetris.moveLeft();
-                        else tetris.moveRight();
-                        userMove = true;
-                        lastMoveXTime = aktualniCas + 75;
-                    }
-                } else {
-                    lastDirX = 0;
-                }
-
-                // 2. Vertikální pohyb dolů (Zrychlený pád / Soft drop) - plynulé opakování při držení
-                bool isDown = (data.joyY > 2800 || data.btnDown[BTN_DOWN_DOWN]);
-                if (isDown) {
-                    if (!wasDownHeld) {
-                        tetris.update();
-                        userMove = true;
-                        wasDownHeld = true;
-                        casPoslednihoKroku = aktualniCas;
-                        lastDownTime = aktualniCas + 140; // Prodleva před sérií pádu
-                    } else if (aktualniCas >= lastDownTime) {
-                        tetris.update();
-                        userMove = true;
-                        casPoslednihoKroku = aktualniCas;
-                        lastDownTime = aktualniCas + 55;  // Plynulý pád každých 55 ms při držení
-                    }
-                } else {
-                    wasDownHeld = false;
-                }
-
-                // 3. Rotace (Nahoru) - 1 otočení na jedno vychýlení/stisk
-                bool isUp = (data.joyY < 1200 || data.btnDown[BTN_DOWN_UP]);
-                if (isUp && !lastUpState) {
-                    tetris.rotate();
-                    userMove = true;
-                }
-                lastUpState = isUp;
-
-                // 4. Hard drop (okamžitý dopad na středové tlačítko D-Padu)
-                if (data.btnDown[BTN_DOWN_CENTER] && !tetris_lastBtn[BTN_DOWN_CENTER] && !data.joyBtn) {
-                    tetris.boost();
-                    userMove = true;
-                }
-
-                // Pokud hráč pohnul kostkou, hned překreslíme a aktualizujeme skóre
-                if (userMove) {
-                    if (!data.switch1) {
-                        checkAndUpdateHighScore("tetris", tetris.getScore(), bestScoreTetris);
-                    }
-                    tetris.draw();
-                }
-
-                // 5. Automatický gravitační krok (každých 400 ms), pokud hráč nedrží pád dolů
-                int krokDelay = 400;
-                if (!isDown) {
-                    if (data.switch1) {
-                        // AI Autopilot na přepínači Switch 1 (krok každých 150 ms)
-                        if (aktualniCas - casPoslednihoKroku >= 150) {
-                            casPoslednihoKroku = aktualniCas;
-                            tetris.autoStep();
-                            tetris.draw();
-                        }
-                    } else if (aktualniCas - casPoslednihoKroku >= (unsigned long)krokDelay) {
-                        casPoslednihoKroku = aktualniCas;
-                        tetris.update();
-                        checkAndUpdateHighScore("tetris", tetris.getScore(), bestScoreTetris);
-                        tetris.draw();
-                    }
-                }
-
-                tetrisAudio.update(tetris.getScore(), tetris.isGameOver(),
-                                   data.switch1, GameAudioTracker::SCORE_TETRIS);
-                for (int i = 0; i < 5; i++) tetris_lastBtn[i] = data.btnDown[i];
-                break;
-            }
-
-            // =======================================================
             // MÓD: VZDÁLENOSTNÍ SENZORY A GRAFY (ULT, Laser, IR)
             // =======================================================
             // MÓD: VZDÁLENOSTNÍ SENZORY A GRAFY (IR, ULT, Laser)
             // Fyzické pořadí zleva doprava: 1. IR (Vlevo), 2. Ultrazvuk (Střed), 3. Laser (Vpravo)
             // =======================================================
-            case MODE_VZDALENOST: {
+            case MODE_DISTANCE: {
                 delay = 50; // 20 fps
                 SensorData data = globalState.getSensorData();
                 
@@ -2783,367 +2239,150 @@ void Task_Display_UI(void *pvParameters) {
             }
 
             // =======================================================
-            // MÓD: WI-FI PŘIPOJENÍ & QR KÓD (Návrh Wi-Fi 1)
+            // MÓD: BAREVNÝ SENZOR (Návrh 1)
             // =======================================================
-            case MODE_WIFI_SPOJENI: {
-                delay = 100; // 10 fps
-                SensorData data = globalState.getSensorData();
-                uint8_t stations = data.wifiStationsCount;
-                static uint8_t lastStations = 255;
-                static int lastDistTenths[SensorData::MAX_WIFI_STATIONS] = {-999, -999, -999, -999};
-                static int8_t lastRssi[SensorData::MAX_WIFI_STATIONS] = {-120, -120, -120, -120};
-                static bool lastStale[SensorData::MAX_WIFI_STATIONS] = {false, false, false, false};
-                static int lastCalib1m = -1;
-
-                // A) STATICKÁ MASKA (Vykreslí se pouze 1x při vstupu do módu)
-                if (needsFullRedraw) {
-                    lastStations = 255;
-                    lastCalib1m = -1;
-                    for (uint8_t i = 0; i < SensorData::MAX_WIFI_STATIONS; i++) {
-                        lastDistTenths[i] = -999;
-                        lastRssi[i] = -120;
-                        lastStale[i] = false;
-                    }
-
-                    // 1. Levý panel (béžovo-oranžový 0xFED7, 0..105 px)
-                    gfx.fillRect(0, 0, 106, 240, 0xFED7);
-
-                    // 2. Pravý panel (čistě bílý, 106..319 px)
-                    gfx.fillRect(106, 0, 214, 240, ST77XX_WHITE);
-
-                    // 3. Rámečky a svislá předělová linka
-                    gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
-                    gfx.drawLine(106, 0, 106, 239, ST77XX_BLACK);
-
-                    // 4. Titulek "WIFI"
-                    gfx.drawTextPartial(29, 16, "WIFI", ST77XX_BLACK, 0xFED7, 2);
-
-                    // 5. Statické popisky
-                    gfx.drawTextPartial(26, 110, "zarizeni:", ST77XX_BLACK, 0xFED7, 1);
-                    gfx.drawTextPartial(16, 152, "VZDALENOST:", ST77XX_BLACK, 0xFED7, 1);
-
-                    // 6. QR kód vycentrovaný na pravém panelu (29x29 modulů, scale=6 -> 174x174 px)
-                    gfx.drawQRCode(126, 33, 6);
-                }
-
-                // B) DYNAMICKÁ ČÁST (Individuální vzdálenost pro každé připojené zařízení)
-                int curDistTenths[SensorData::MAX_WIFI_STATIONS];
-                int8_t curRssi[SensorData::MAX_WIFI_STATIONS];
-                bool curStale[SensorData::MAX_WIFI_STATIONS];
-                bool curCalib1m = data.wifiRssi1mCalibrating;
-                bool infoChanged = needsFullRedraw || (stations != lastStations);
-
-                for (uint8_t i = 0; i < SensorData::MAX_WIFI_STATIONS; i++) {
-                    if (i < stations && data.wifiStationActive[i] && data.wifiStationDistM[i] > 0.1f) {
-                        float dM = data.wifiStationDistM[i];
-                        if (lastDistTenths[i] <= 0 || fabsf(dM - (lastDistTenths[i] / 10.0f)) >= 0.08f) {
-                            curDistTenths[i] = (int)lroundf(dM * 10.0f);
-                        } else {
-                            curDistTenths[i] = lastDistTenths[i];
-                        }
-                        curRssi[i] = data.wifiStationRssi[i];
-                        curStale[i] = data.wifiStationStale[i];
-                    } else {
-                        curDistTenths[i] = 0;
-                        curRssi[i] = -100;
-                        curStale[i] = false;
-                    }
-
-                    if (curDistTenths[i] != lastDistTenths[i] ||
-                        abs((int)curRssi[i] - (int)lastRssi[i]) >= 2 ||
-                        curStale[i] != lastStale[i]) {
-                        infoChanged = true;
-                    }
-                }
-
-                if (infoChanged) {
-                    bool countChanged = needsFullRedraw || (stations != lastStations);
-                    lastStations = stations;
-                    for (uint8_t i = 0; i < SensorData::MAX_WIFI_STATIONS; i++) {
-                        lastDistTenths[i] = curDistTenths[i];
-                        lastRssi[i] = curRssi[i];
-                        lastStale[i] = curStale[i];
-                    }
-
-                    uint16_t wifiColor = (stations > 0) ? 0x07E0 : 0xF800; // Zelená při připojení, červená při 0
-
-                    if (countChanged) {
-                        // 1. Překreslení Wi-Fi ikony a počtu zařízení
-                        gfx.fillRect(20, 46, 66, 48, 0xFED7);
-                        gfx.drawWifiIcon(53, 65, wifiColor, 0xFED7);
-
-                        String sCount = String(stations);
-                        int wCount = sCount.length() * 12;
-                        gfx.fillRect(20, 124, 66, 22, 0xFED7);
-                        gfx.drawTextPartial(53 - wCount / 2, 126, sCount, wifiColor, 0xFED7, 2);
-                    }
-
-                    // 2. Zobrazení vzdáleností pro 0 / 1 / 2 / 3-4 telefony (horní část y=162..220)
-                    gfx.fillRect(2, 162, 103, 59, 0xFED7);
-
-                    auto formatDist = [](int tenths, bool stale, bool allowLongDec) -> String {
-                        if (tenths <= 0) return "---";
-                        if (tenths >= 150) return stale ? ">15m?" : ">15m";
-                        if (!allowLongDec && tenths >= 100 && stale) {
-                            return "~" + String((int)((tenths + 5) / 10)) + "m?";
-                        }
-                        String s = "~" + String(tenths / 10.0f, 1) + "m";
-                        if (stale) s += "?";
-                        return s;
-                    };
-
-                    if (stations == 0) {
-                        String sNone = "---";
-                        int wNone = sNone.length() * 12;
-                        gfx.drawTextPartial(53 - wNone / 2, 184, sNone, ST77XX_BLACK, 0xFED7, 2);
-                    } else if (stations == 1) {
-                        String sDist = formatDist(curDistTenths[0], curStale[0], true);
-                        int wDist = sDist.length() * 12;
-                        uint16_t txtCol = curStale[0] ? 0x8410 : ST77XX_BLACK;
-                        gfx.drawTextPartial(53 - wDist / 2, 172, sDist, txtCol, 0xFED7, 2);
-
-                        if (curRssi[0] < 0 && curRssi[0] > -98) {
-                            String sRssi = String((int)curRssi[0]) + (curStale[0] ? " dBm?" : " dBm");
-                            int wRssi = sRssi.length() * 6;
-                            gfx.drawTextPartial(53 - wRssi / 2, 198, sRssi, 0x4208, 0xFED7, 1);
-                        }
-                    } else if (stations == 2) {
-                        for (uint8_t i = 0; i < 2; i++) {
-                            String row = String(i + 1) + ":" + formatDist(curDistTenths[i], curStale[i], false);
-                            int wRow = row.length() * 12;
-                            uint16_t txtCol = curStale[i] ? 0x8410 : ST77XX_BLACK;
-                            gfx.drawTextPartial(53 - wRow / 2, 164 + i * 22, row, txtCol, 0xFED7, 2);
-                        }
-                        if (curRssi[0] > -98 && curRssi[1] > -98) {
-                            String rssiLine = String((int)curRssi[0]) + "/" + String((int)curRssi[1]) + "dBm";
-                            int wRssi = rssiLine.length() * 6;
-                            gfx.drawTextPartial(53 - wRssi / 2, 210, rssiLine, 0x4208, 0xFED7, 1);
-                        }
-                    } else {
-                        for (uint8_t i = 0; i < stations && i < SensorData::MAX_WIFI_STATIONS; i++) {
-                            String row = String(i + 1) + ":" + formatDist(curDistTenths[i], curStale[i], true);
-                            if (curRssi[i] > -98 && curRssi[i] < 0) {
-                                row += " " + String((int)curRssi[i]) + "dB";
-                            }
-                            uint16_t txtCol = curStale[i] ? 0x8410 : ST77XX_BLACK;
-                            gfx.drawTextPartial(8, 163 + i * 15, row, txtCol, 0xFED7, 1);
-                        }
-                    }
-
-                    // Obnova oddělovací linky a spodního okraje
-                    gfx.drawLine(106, 0, 106, 239, ST77XX_BLACK);
-                }
-
-                // Spodní nápověda / stav 1m kalibrace (y=223..237)
-                if (needsFullRedraw || (int)curCalib1m != lastCalib1m) {
-                    lastCalib1m = (int)curCalib1m;
-                    gfx.fillRect(2, 223, 103, 15, 0xFED7);
-                    const char *hint = curCalib1m ? "KALIB. 1m..." : "[Joy:Kal.1m]";
-                    uint16_t hintCol = curCalib1m ? 0x001F : 0x4208;
-                    int wHint = (int)strlen(hint) * 6;
-                    gfx.drawTextPartial(53 - wHint / 2, 226, hint, hintCol, 0xFED7, 1);
-                    gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
-                    gfx.drawLine(106, 0, 106, 239, ST77XX_BLACK);
-                }
-                break;
-            }
-
-            // =======================================================
-            // MÓD: WI-FI CSI RADAR & DETEKCE POHYBU (Návrh Wi-Fi 2)
-            // =======================================================
-            case MODE_WIFI_DETECTION: {
+            case MODE_COLOR: {
                 delay = 50; // 20 fps
                 SensorData data = globalState.getSensorData();
-
-                static float histCsi[60]; // 60 vzorků (1 vzorek za sekundu = 1 minuta historie)
-                static float periodPeakCsi = 1.0f;
-                static unsigned long lastCsiSampleTime = 0;
-                static bool csiGraphInit = false;
-                static int lastStateBox = -1; // 0 = kalibrace, 1 = klid, 2 = pohyb, 3 = odpojeno
-                static uint8_t lastCalibSec = 255;
-                static bool lastHasClient = false;
-                static uint8_t lastDetStations = 255;
-
-                bool hasClient = (data.wifiStationsCount > 0);
-                unsigned long now = millis();
-
-                if (!csiGraphInit || modeJustChanged || !hasClient) {
-                    for (int i = 0; i < 60; i++) histCsi[i] = 1.0f;
-                    csiGraphInit = true;
-                    periodPeakCsi = 1.0f;
-                    lastCsiSampleTime = now;
-                }
-
-                if (hasClient && data.wifiMotionMetric > periodPeakCsi) {
-                    periodPeakCsi = data.wifiMotionMetric;
-                }
-
-                bool clientAppeared = (hasClient && !lastHasClient);
+                static uint8_t lastR = 255, lastG = 255, lastB = 255;
+                static int lastSx = -1, lastSy = -1, lastTx = -1, lastTy = -1;
+                
+                uint8_t r8 = data.colorR > 255 ? (data.colorR >> 8) : data.colorR;
+                uint8_t g8 = data.colorG > 255 ? (data.colorG >> 8) : data.colorG;
+                uint8_t b8 = data.colorB > 255 ? (data.colorB >> 8) : data.colorB;
+                
+                // Umístění kruhu nahoru a bez černé kružnice okolo
+                const int cx = 220, cy = 68, radius = 45;
+                const uint16_t rightPanelBg = 0xDEFB; // Klidné světle šedé pozadí
 
                 // A) STATICKÁ MASKA
-                if (needsFullRedraw || hasClient != lastHasClient) {
-                    lastHasClient = hasClient;
-                    lastDetStations = 255;
-                    lastStateBox = -1;
-                    lastCalibSec = 255;
+                if (needsFullRedraw) {
+                    lastR = 255; lastG = 255; lastB = 255;
+                    lastSx = -1; lastSy = -1; lastTx = -1; lastTy = -1;
 
-                    // 1. Bílé pozadí
-                    gfx.fillRect(0, 0, 320, 240, ST77XX_WHITE);
+                    // Levý panel (oranžovo-béžový 0xFED7, přesně 0 až 119 px)
+                    gfx.fillRect(0, 0, 120, 240, 0xFED7);
+                    
+                    // VELKÝ DVOUŘÁDKOVÝ NADPIS (Velikost 2)
+                    gfx.drawTextPartial(14, 14, "BAREVNY", ST77XX_BLACK, 0xFED7, 2);
+                    gfx.drawTextPartial(20, 34, "SENZOR", ST77XX_BLACK, 0xFED7, 2);
+                    
+                    // Popisky složek R, G, B
+                    gfx.drawTextPartial(10, 85, "R:", ST77XX_BLACK, 0xFED7, 2);
+                    gfx.drawTextPartial(10, 135, "G:", ST77XX_BLACK, 0xFED7, 2);
+                    gfx.drawTextPartial(10, 185, "B:", ST77XX_BLACK, 0xFED7, 2);
 
-                    // 2. Levá horní část: Titulek
-                    gfx.drawTextPartial(16, 38, "WIFI -->", ST77XX_BLACK, ST77XX_WHITE, 2);
-                    gfx.drawTextPartial(16, 62, "Detection", ST77XX_BLACK, ST77XX_WHITE, 2);
-
-                    // 3. Rámečky a dělící linky
+                    // Černá předělová a ohraničující čára
                     gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
-                    gfx.drawLine(140, 0, 140, 120, ST77XX_BLACK);
-                    gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
+                    gfx.drawLine(120, 0, 120, 239, ST77XX_BLACK);
 
-                    // Pokud NENÍ připojen žádný mobil, zobrazíme velkou informativní obrazovku
-                    if (!hasClient) {
-                        gfx.fillRect(1, 121, 318, 118, 0xF7BE); // Jemné šedobílé pozadí
-                        gfx.drawTextPartial(22, 145, "CEKAM NA PRIPOJENI...", 0xF800, 0xF7BE, 2);
-                        gfx.drawTextPartial(18, 178, "CSI radar potrebuje telefon pro odraz vln.", ST77XX_BLACK, 0xF7BE, 1);
-                        gfx.drawTextPartial(18, 198, "1. Pripoj se k Wi-Fi: ESP-Demo-Box", 0x001F, 0xF7BE, 1);
-                        gfx.drawTextPartial(18, 216, "2. Nebo naskenuj QR kod v modu Wi-Fi QR.", ST77XX_DARKGREY, 0xF7BE, 1);
-                        gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
-                        gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
-                    }
+                    // Pravý horní panel - podklad pro kruh (Y: 1 až 129)
+                    gfx.fillRect(121, 1, 198, 129, rightPanelBg);
+
+                    // Předělová vodorovná linka mezi kruhem a velkým vzorkem
+                    gfx.drawLine(120, 130, 319, 130, ST77XX_BLACK);
+
+                    // Statický barevný kruh (Color Wheel) posunutý nahoru - BEZ černé obvodové kružnice!
+                    gfx.drawColorWheel(cx, cy, radius, false);
                 }
 
-                // B) DYNAMICKÁ ČÁST 0 - Stav připojených telefonů v levém horním poli
-                if (needsFullRedraw || data.wifiStationsCount != lastDetStations) {
-                    lastDetStations = data.wifiStationsCount;
-                    gfx.fillRect(10, 86, 124, 30, ST77XX_WHITE);
-                    String sCnt = "Zarizeni: " + String(data.wifiStationsCount);
-                    gfx.drawTextPartial(16, 88, sCnt, hasClient ? 0x03E0 : 0xF800, ST77XX_WHITE, 1);
-                    gfx.drawTextPartial(16, 102, "[Joy: Kalib.]", hasClient ? 0x001F : 0x8410, ST77XX_WHITE, 1);
-                }
+                // B) DYNAMICKÁ ČÁST
+                if (needsFullRedraw || abs((int)r8 - lastR) > 2 || abs((int)g8 - lastG) > 2 || abs((int)b8 - lastB) > 2) {
+                    lastR = r8;
+                    lastG = g8;
+                    lastB = b8;
 
-                // B) DYNAMICKÁ ČÁST 1 - HORNÍ VÝSTRAŽNÝ / STAVOVÝ BOX (Vpravo nahoře)
-                int currentStateBox;
-                if (!hasClient) {
-                    currentStateBox = 3; // ODPOJENO
-                } else if (data.wifiCsiCalibrating) {
-                    currentStateBox = 0; // KALIBRACE
-                } else if (data.wifiMotionDetected) {
-                    currentStateBox = 2; // POHYB
-                } else {
-                    currentStateBox = 1; // KLID
-                }
+                    // 1. Čísla na levém panelu (vymezený obdélník, nepřeteče přes X=120)
+                    gfx.fillRect(36, 82, 82, 22, 0xFED7);
+                    gfx.drawTextPartial(38, 85, String(r8), ST77XX_BLACK, 0xFED7, 2);
 
-                if (needsFullRedraw || currentStateBox != lastStateBox) {
-                    int prevStateBox = lastStateBox;
-                    lastStateBox = currentStateBox;
+                    gfx.fillRect(36, 132, 82, 22, 0xFED7);
+                    gfx.drawTextPartial(38, 135, String(g8), ST77XX_BLACK, 0xFED7, 2);
 
-                    if (currentStateBox == 3) { // ODPOJENO (Žádný mobil)
-                        gfx.fillRect(141, 1, 178, 118, 0xFED7); // Světle oranžová
-                        gfx.drawTextPartial(158, 38, "ZADNY MOBIL", 0xF800, 0xFED7, 2);
-                        gfx.drawTextPartial(170, 68, "Odpojeno", ST77XX_BLACK, 0xFED7, 2);
-                    } else if (currentStateBox == 0) { // KALIBRACE
-                        lastCalibSec = data.wifiCsiCalibSecLeft;
-                        gfx.fillRect(141, 1, 178, 118, 0xFED7); // Světle oranžová/žlutá
-                        gfx.drawTextPartial(168, 38, "KALIBRACE...", ST77XX_BLACK, 0xFED7, 2);
-                        String sLeft = "Zbyva: " + String(data.wifiCsiCalibSecLeft) + "s";
-                        gfx.drawTextPartial(180, 68, sLeft, ST77XX_BLACK, 0xFED7, 2);
-                    } else if (currentStateBox == 2) { // POHYB DETEKOVÁN! (Červený box + ! ! !)
-                        if (prevStateBox == 0 || prevStateBox == 1) {
-                            #ifdef ENABLE_BUZZER
-                            sensorManager.playMotionAlertSound();
-                            #endif
-                        }
-                        gfx.fillRect(141, 1, 178, 118, 0xFCD3); // Lososová/růžovo-červená
-                        gfx.drawTextPartial(175, 42, "!  !  !", 0xF800, 0xFCD3, 4); // Velké červené vykřičníky
-                    } else { // KLID / OK
-                        gfx.fillRect(141, 1, 178, 118, 0xCE79); // Světle zelená
-                        gfx.drawTextPartial(180, 50, "[ KLID ]", 0x03E0, 0xCE79, 3);
-                    }
-                    gfx.drawLine(140, 0, 140, 120, ST77XX_BLACK);
-                    gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
-                } else if (currentStateBox == 0 && data.wifiCsiCalibSecLeft != lastCalibSec) {
-                    lastCalibSec = data.wifiCsiCalibSecLeft;
-                    gfx.fillRect(142, 62, 174, 30, 0xFED7);
-                    String sLeft = "Zbyva: " + String(data.wifiCsiCalibSecLeft) + "s";
-                    gfx.drawTextPartial(180, 68, sLeft, ST77XX_BLACK, 0xFED7, 2);
-                }
+                    gfx.fillRect(36, 182, 82, 22, 0xFED7);
+                    gfx.drawTextPartial(38, 185, String(b8), ST77XX_BLACK, 0xFED7, 2);
 
-                // C) DYNAMICKÁ ČÁST 2 - 60SEKUNDOVÝ DVOJBAREVNÝ GRAF (Peak-hold 1 s vzorky, bez extra posunu při překreslení)
-                if (hasClient) {
-                    bool drawGraphNow = needsFullRedraw || clientAppeared;
-                    if (now - lastCsiSampleTime >= 1000) { // 1 vzorek za sekundu = 60s graf
-                        lastCsiSampleTime = now;
+                    // 2. Velký vzorek detekované barvy přes celou dolní pravou část (od X: 121 do 319, Y: 131 do 238)
+                    uint16_t sampleColor = gfx.color565(r8, g8, b8);
+                    gfx.fillRect(121, 131, 198, 108, sampleColor);
 
-                        // Posun historie
-                        for (int i = 0; i < 59; i++) {
-                            histCsi[i] = histCsi[i + 1];
-                        }
-                        histCsi[59] = (periodPeakCsi > data.wifiMotionMetric) ? periodPeakCsi : data.wifiMotionMetric;
-                        periodPeakCsi = data.wifiMotionMetric;
-                        drawGraphNow = true;
-                    }
+                    // 3. Výpočet Hue a aktualizace šipky (kruh je nahoře stabilní bez blikání)
+                    float rf = r8 / 255.0f, gf = g8 / 255.0f, bf = b8 / 255.0f;
+                    float maxV = max(rf, max(gf, bf));
+                    float minV = min(rf, min(gf, bf));
+                    float delta = maxV - minV;
+                    float hue = 0.0f;
 
-                    if (drawGraphNow) {
-                        float thresh = (data.wifiThreshold > 0.1f) ? data.wifiThreshold : 2.4f;
-                        int yThresh = 236 - (int)(constrain(thresh, 0.0f, 8.0f) * 11.0f);
-                        yThresh = constrain(yThresh, 128, 234);
+                    if (delta > 0.02f) {
+                        if (maxV == rf) hue = 60.0f * fmod(((gf - bf) / delta), 6.0f);
+                        else if (maxV == gf) hue = 60.0f * (((bf - rf) / delta) + 2.0f);
+                        else hue = 60.0f * (((rf - gf) / delta) + 4.0f);
+                        if (hue < 0.0f) hue += 360.0f;
+                        
+                        float hueRad = hue * 0.0174532925f;
+                        int tx = cx + (int)(radius * cos(hueRad));
+                        int ty = cy + (int)(radius * sin(hueRad));
+                        
+                        int sx = cx + (int)((radius + 16) * cos(hueRad));
+                        int sy = cy + (int)((radius + 16) * sin(hueRad));
 
-                        int xBase = 2;
-                        int totalW = 316;
-
-                        for (int i = 0; i < 59; i++) {
-                            int x1 = xBase + (i * totalW) / 59;
-                            int x2 = xBase + ((i + 1) * totalW) / 59;
-
-                            int y1 = 236 - (int)(constrain(histCsi[i], 0.0f, 8.0f) * 11.0f);
-                            int y2 = 236 - (int)(constrain(histCsi[i + 1], 0.0f, 8.0f) * 11.0f);
-                            y1 = constrain(y1, 126, 236);
-                            y2 = constrain(y2, 126, 236);
-
-                            for (int px = x1; px <= x2; px++) {
-                                int py = y1 + (y2 - y1) * (px - x1) / (x2 - x1);
-                                py = constrain(py, 126, 236);
-
-                                // 1. Bílé pozadí nad křivkou
-                                if (py > 122) {
-                                    gfx.drawLine(px, 122, px, py - 1, ST77XX_WHITE);
-                                }
-                                // 2. Tmavá křivka
-                                gfx.drawLine(px, py, px, min(py + 1, 236), ST77XX_BLACK);
-
-                                // 3. Výplň pod křivkou:
-                                // Nad prahem (py < yThresh) -> Červená výplň (POHYB)
-                                // Pod prahem (py >= yThresh) -> Zelená výplň (KLID)
-                                if (py + 2 <= yThresh) {
-                                    gfx.drawLine(px, py + 2, px, yThresh, 0xFCD3); // Červená horní zóna poplachu
-                                    if (yThresh + 1 <= 237) {
-                                        gfx.drawLine(px, yThresh + 1, px, 237, 0xCE79); // Zelená spodní klidová zóna
-                                    }
-                                } else if (py + 2 <= 237) {
-                                    gfx.drawLine(px, py + 2, px, 237, 0xCE79); // Zelená klidová zóna
-                                }
+                        // Pokud se pozice šipky změnila, smažeme starou a nakreslíme novou
+                        if (lastSx != sx || lastSy != sy || lastTx != tx || lastTy != ty) {
+                            if (lastSx != -1) {
+                                // Smazání staré šipky barvou podkladu
+                                gfx.drawArrow(lastSx, lastSy, lastTx, lastTy, 7, rightPanelBg);
                             }
+
+                            // Vykreslení nové šipky černou barvou
+                            gfx.drawArrow(sx, sy, tx, ty, 7, ST77XX_BLACK);
+                            lastSx = sx; lastSy = sy; lastTx = tx; lastTy = ty;
                         }
-
-                        // Prahová horizontální čára přes graf
-                        for (int px = 4; px < 316; px += 4) {
-                            gfx.drawLine(px, yThresh, px + 2, yThresh, 0x7BEF); // Šedá čárkovaná linie prahu
+                    } else {
+                        // Nízká saturace / černá / bílá -> šipku případně smažeme
+                        if (lastSx != -1) {
+                            gfx.drawArrow(lastSx, lastSy, lastTx, lastTy, 7, rightPanelBg);
+                            lastSx = -1; lastSy = -1; lastTx = -1; lastTy = -1;
                         }
-
-                        // Časové značky 60s, 30s, 0s
-                        gfx.drawTextPartial(6, 227, "60s", ST77XX_BLACK, 0xCE79, 1);
-                        gfx.drawTextPartial(150, 227, "30s", ST77XX_BLACK, 0xCE79, 1);
-                        gfx.drawTextPartial(296, 227, "0s", ST77XX_BLACK, 0xCE79, 1);
-
-                        // Obnova oddělovacích linek
-                        gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
-                        gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
                     }
                 }
                 break;
             }
 
             // =======================================================
-            case MODE_CARA: {
+            // MÓD: SVĚTELNÝ MÓD (Varianta 1A: Klasický oblouk — Čistý)
+            // =======================================================
+            case MODE_LIGHT: {
+                delay = 40; // ~25 fps plynulé vykreslování přes PSRAM double-buffer
+                SensorData data = globalState.getSensorData();
+                static float smoothL = 0.0f;
+                static float smoothR = 0.0f;
+                static bool lightEmaInit = false;
+
+                float rawL = (float)constrain((int)data.photo1, 0, 4095);
+                float rawR = (float)constrain((int)data.photo2, 0, 4095);
+                if (modeJustChanged || needsFullRedraw || !lightEmaInit) {
+                    smoothL = rawL;
+                    smoothR = rawR;
+                    lightEmaInit = true;
+                } else {
+                    const float kEmaAlpha = 0.25f;
+                    smoothL += kEmaAlpha * (rawL - smoothL);
+                    smoothR += kEmaAlpha * (rawR - smoothR);
+                }
+
+                gfx.drawLightMode(
+                    (uint16_t)constrain((int)data.photo1, 0, 4095),
+                    (uint16_t)constrain((int)data.photo2, 0, 4095),
+                    smoothL,
+                    smoothR,
+                    millis(),
+                    needsFullRedraw
+                );
+                break;
+            }
+
+            // =======================================================
+            case MODE_LINE_FOLLOWER: {
                 delay = 40;
                 SensorData data = globalState.getSensorData();
                 static int lastSurfaceState = -1; // -1: neznámo, 0: černá, 1: bílá
@@ -3251,7 +2490,7 @@ void Task_Display_UI(void *pvParameters) {
             // Zdvih ramene (15..75°): 1 plynulý kloub řízený joystickem Y / tlačítky nahoru/dolů
             // Nástroj (Chytré servo LX-16A): Přepínač Switch 2 nebo stisk joysticku (SW)
             // =======================================================
-            case MODE_SERVA: {
+            case MODE_SERVOS: {
                 delay = 30; // ~33 fps plynulý běh
                 SensorData data = globalState.getSensorData();
 
@@ -3613,81 +2852,6 @@ void Task_Display_UI(void *pvParameters) {
             }
 
             // =======================================================
-            case MODE_DOCS: {
-                delay = 50;
-                static int docPage = 0;
-                static int lastDocPage = -1;
-                static bool lastBtnDownL = false;
-                static bool lastBtnDownR = false;
-
-                SensorData data = globalState.getSensorData();
-
-                // Listování stránkami dokumentace:
-                // Dolní tlačítka SW1 (vlevo) a SW3 (vpravo), případně joystick X
-                bool btnL = data.btnDown[0] || (data.joyX < 1000);
-                bool btnR = data.btnDown[2] || (data.joyX > 3000);
-
-                if (btnL && !lastBtnDownL) {
-                    if (docPage > 0) docPage--;
-                }
-                if (btnR && !lastBtnDownR) {
-                    if (docPage < 2) docPage++;
-                }
-                lastBtnDownL = btnL;
-                lastBtnDownR = btnR;
-
-                if (needsFullRedraw || docPage != lastDocPage) {
-                    lastDocPage = docPage;
-                    gfx.clearScreen(0x000F); // Tmavě modrá
-
-                    // Horní lišta
-                    gfx.fillRect(0, 0, 320, 30, 0x01B1);
-                    char header[32];
-                    snprintf(header, sizeof(header), "DOKUMENTACE [%d/3]", docPage + 1);
-                    gfx.drawTextPartial(45, 7, header, ST77XX_YELLOW, 0x01B1, 2);
-                    gfx.drawLine(0, 30, 319, 30, ST77XX_CYAN);
-
-                    // Spodní navigační lišta
-                    gfx.drawLine(0, 215, 319, 215, 0x4208);
-                    gfx.drawTextPartial(15, 222, "[< SW1 / Joy]  Listovat  [SW3 / Joy >]", ST77XX_WHITE, 0x000F, 1);
-
-                    // Obsah stránek dokumentace
-                    switch (docPage) {
-                        case 0: // Úvod a autor
-                            gfx.drawTextPartial(15, 45, "Maturitni prace: ESP-DEMO-BOX", ST77XX_GREEN, 0x000F, 2);
-                            gfx.drawTextPartial(15, 75, "Autor: Nik", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 95, "Platforma: 2x ESP32 (S3 + WROOM)", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 115, "Komunikace: Obousmerny UART s CRC", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 135, "Vybaveni: 2x Displej, IMU, Lasery,", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 155, "  barevny RGB senzor, serva, hry.", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 185, "-> Dalsi stranka: Hardwarove bloky", 0xFD20, 0x000F, 1);
-                            break;
-
-                        case 1: // Hardwarové bloky
-                            gfx.drawTextPartial(15, 45, "HARDWARE & PERIFERIE", ST77XX_CYAN, 0x000F, 2);
-                            gfx.drawTextPartial(15, 75, "Horni panel (ESP32-S3):", ST77XX_YELLOW, 0x000F, 1);
-                            gfx.drawTextPartial(15, 92, "- TFT 320x240, LCD 1602, 7-seg", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 107, "- IMU LSM6DS3, VL53L0X, HC-SR04", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 122, "- TCS34725, DHT11, IR senzory", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 142, "Dolni panel (ESP32-WROOM):", ST77XX_YELLOW, 0x000F, 1);
-                            gfx.drawTextPartial(15, 159, "- Smart Servo LX-16A, MG996R", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 174, "- OLED SSD1306, Joystick, Enkoder", ST77XX_WHITE, 0x000F, 1);
-                            break;
-
-                        case 2: // Filesystém a fotky
-                            gfx.drawTextPartial(15, 45, "FOTKY A PODKLADY", ST77XX_MAGENTA, 0x000F, 2);
-                            gfx.drawTextPartial(15, 75, "Pripraveno pro LittleFS / JPEG:", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 100, "- Pamet Flash: 16 MB celkem", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 120, "- Volny prostor pro data: 7 MB", ST77XX_GREEN, 0x000F, 1);
-                            gfx.drawTextPartial(15, 145, "- Moznost nahrat schemata,", ST77XX_WHITE, 0x000F, 1);
-                            gfx.drawTextPartial(15, 165, "  fotografie konstrukce i texty.", ST77XX_WHITE, 0x000F, 1);
-                            break;
-                    }
-                }
-                break;
-            }
-            
-            // =======================================================
             case MODE_GAME_SNAKE: {
                 static GameAudioTracker snakeAudio;
                 if (needsFullRedraw) {
@@ -3860,6 +3024,957 @@ void Task_Display_UI(void *pvParameters) {
                 }
                 break;
             }
+            // =======================================================
+            case MODE_GAME_2048: {
+                delay = 50;
+                SensorData data = globalState.getSensorData();
+                static bool g2048_lastBtn[5] = {false, false, false, false, false};
+                static bool g2048_lastJoyBtn = false;
+                static unsigned long lastG2048Action = 0;
+                static unsigned long lastAuto2048 = 0;
+                static unsigned long g2048_joyBtnHoldTime = 0;
+                static bool g2048_resetTriggered = false;
+                static GameAudioTracker g2048Audio;
+                unsigned long now2048 = millis();
+
+                if (needsFullRedraw) {
+                    g2048.reset();
+                    g2048.setBestScore(bestScore2048);
+                    g2048.pohyb = true; // Vynutíme první vykreslení po startu hry
+                    g2048Audio.sync(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
+                    lastG2048Action = now2048;
+                }
+
+                bool userAction = false;
+
+                // Podržením joysticku (>= 400 ms) se kdykoliv resetuje hra 2048
+                if (data.joyBtn) {
+                    if (g2048_joyBtnHoldTime == 0) {
+                        g2048_joyBtnHoldTime = now2048;
+                        g2048_resetTriggered = false;
+                    } else if (!g2048_resetTriggered && !data.btnDown[BTN_DOWN_CENTER] && (now2048 - g2048_joyBtnHoldTime >= 400)) {
+                        g2048.reset();
+                        g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
+                        g2048.pohyb = true;
+                        g2048_resetTriggered = true;
+                        lastG2048Action = now2048;
+                    }
+                } else {
+                    g2048_joyBtnHoldTime = 0;
+                    g2048_resetTriggered = false;
+                }
+
+                // Reset rekordu 2048 při současném stisku CENTER a JOYSTICKU:
+                bool combo2048 = data.btnDown[BTN_DOWN_CENTER] && data.joyBtn;
+                if (g2048Audio.handleHighScoreReset(combo2048, "2048", bestScore2048)) {
+                    g2048.setBestScore(bestScore2048);
+                    g2048.pohyb = true;
+                } else if (!combo2048 && data.joyBtn && !g2048_lastJoyBtn) {
+                    // Stisk samotného joysticku restartuje hru
+                    g2048.reset();
+                    g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
+                    g2048.pohyb = true;
+                }
+                g2048_lastJoyBtn = data.joyBtn;
+
+                // AI Autopilot na přepínači Switch 1 (krok každých 180 ms)
+                if (data.switch1) {
+                    if (now2048 - lastAuto2048 >= 180) {
+                        lastAuto2048 = now2048;
+                        g2048.autoStep();
+                        g2048.pohyb = true;
+                    }
+                } else {
+                    // Ovládání tlačítky (D-Pad / 5 tlačítek): UP, DOWN, LEFT, RIGHT, a CENTER (Reset)
+                    if (data.btnDown[BTN_DOWN_UP] && !g2048_lastBtn[BTN_DOWN_UP])          { g2048.moveUp();    userAction = true; }
+                    if (data.btnDown[BTN_DOWN_DOWN] && !g2048_lastBtn[BTN_DOWN_DOWN])      { g2048.moveDown();  userAction = true; }
+                    if (data.btnDown[BTN_DOWN_LEFT] && !g2048_lastBtn[BTN_DOWN_LEFT])      { g2048.moveLeft();  userAction = true; }
+                    if (data.btnDown[BTN_DOWN_RIGHT] && !g2048_lastBtn[BTN_DOWN_RIGHT])    { g2048.moveRight(); userAction = true; }
+                    if (data.btnDown[BTN_DOWN_CENTER] && !g2048_lastBtn[BTN_DOWN_CENTER] && !data.joyBtn) {
+                        g2048.reset();
+                        g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
+                        userAction = true;
+                    }
+
+                    // Ovládání analogovým joystickem: Y < 1200 = Nahoru, Y > 2800 = Dolů, X < 1200 = Vlevo, X > 2800 = Vpravo
+                    static bool joyMoved = false;
+                    if (data.joyY < 1200 && !joyMoved)      { g2048.moveUp();    joyMoved = true; userAction = true; }
+                    else if (data.joyY > 2800 && !joyMoved) { g2048.moveDown();  joyMoved = true; userAction = true; }
+                    else if (data.joyX < 1200 && !joyMoved) { g2048.moveLeft();  joyMoved = true; userAction = true; }
+                    else if (data.joyX > 2800 && !joyMoved) { g2048.moveRight(); joyMoved = true; userAction = true; }
+                    else if (data.joyX >= 1200 && data.joyX <= 2800 && data.joyY >= 1200 && data.joyY <= 2800) {
+                        joyMoved = false;
+                    }
+
+                    if (userAction) {
+                        lastG2048Action = now2048;
+                    }
+
+                    for (int i = 0; i < 5; i++) g2048_lastBtn[i] = data.btnDown[i];
+                }
+                
+                // Překreslí se POUZE když si hra vyžádá překreslení (tzn. změnil se stav)
+                if (g2048.pohyb) {
+                    if (!data.switch1) {
+                        checkAndUpdateHighScore("2048", g2048.getScore(), bestScore2048);
+                    }
+                    g2048.setBestScore(bestScore2048);
+                    g2048.draw();
+                    g2048.pohyb = false; // Sníme flag, abychom nekreslili pořád
+                }
+                g2048Audio.update(g2048.getScore(), g2048.getState() == G2048_GAME_OVER,
+                                  data.switch1, GameAudioTracker::SCORE_NONE);
+                break;
+            }
+
+            // =======================================================
+            // MÓD: HRA TETRIS (Následuje po 2048)
+            // =======================================================
+            case MODE_GAME_TETRIS: {
+                delay = 20; // 50 Hz smyčka pro plynulé čtení tlačítek
+                SensorData data = globalState.getSensorData();
+                static bool tetris_lastBtn[5] = {false, false, false, false, false};
+                static bool tetris_lastJoyBtn = false;
+                static unsigned long casPoslednihoKroku = 0;
+                static unsigned long lastMoveXTime = 0;
+                static int lastDirX = 0;
+                static unsigned long lastDownTime = 0;
+                static bool wasDownHeld = false;
+                static bool lastUpState = false;
+                static unsigned long tetris_joyBtnHoldTime = 0;
+                static bool tetris_resetTriggered = false;
+                static GameAudioTracker tetrisAudio;
+                unsigned long aktualniCas = millis();
+
+                if (needsFullRedraw) {
+                    tetris.reset();
+                    casPoslednihoKroku = aktualniCas;
+                    lastMoveXTime = 0;
+                    lastDirX = 0;
+                    lastDownTime = 0;
+                    wasDownHeld = false;
+                    lastUpState = false;
+                    tetrisAudio.sync(tetris.getScore(), tetris.isGameOver());
+                    tetris.draw();
+                }
+
+                // Podržením joysticku (>= 400 ms) se kdykoliv resetuje hra Tetris
+                if (data.joyBtn) {
+                    if (tetris_joyBtnHoldTime == 0) {
+                        tetris_joyBtnHoldTime = aktualniCas;
+                        tetris_resetTriggered = false;
+                    } else if (!tetris_resetTriggered && !data.btnDown[BTN_DOWN_CENTER] && (aktualniCas - tetris_joyBtnHoldTime >= 400)) {
+                        tetris.reset();
+                        casPoslednihoKroku = aktualniCas;
+                        tetris_resetTriggered = true;
+                        tetrisAudio.triggerRestart(tetris.getScore(), tetris.isGameOver());
+                        tetris.draw();
+                    }
+                } else {
+                    tetris_joyBtnHoldTime = 0;
+                    tetris_resetTriggered = false;
+                }
+
+                // Reset rekordu při současném stisku tlačítka CENTER a JOYSTICKU
+                bool comboTetris = data.btnDown[BTN_DOWN_CENTER] && data.joyBtn;
+                if (tetrisAudio.handleHighScoreReset(comboTetris, "tetris", bestScoreTetris)) {
+                    tetris.draw();
+                } else if (!comboTetris && data.joyBtn && !tetris_lastJoyBtn) {
+                    // Pouze stisk joysticku samotného restartuje hru
+                    tetris.reset();
+                    casPoslednihoKroku = aktualniCas;
+                    tetrisAudio.triggerRestart(tetris.getScore(), tetris.isGameOver());
+                    tetris.draw();
+                }
+                tetris_lastJoyBtn = data.joyBtn;
+
+                bool userMove = false;
+
+                // 1. Horizontální pohyb (Doleva / Doprava) - plynulé opakování při držení (DAS)
+                int currentDirX = 0;
+                if (data.joyX < 1200 || data.btnDown[BTN_DOWN_LEFT]) {
+                    currentDirX = -1;
+                } else if (data.joyX > 2800 || data.btnDown[BTN_DOWN_RIGHT]) {
+                    currentDirX = 1;
+                }
+
+                if (currentDirX != 0) {
+                    if (currentDirX != lastDirX) {
+                        // Okamžitý první krok při vychýlení
+                        if (currentDirX == -1) tetris.moveLeft();
+                        else tetris.moveRight();
+                        userMove = true;
+                        lastDirX = currentDirX;
+                        lastMoveXTime = aktualniCas + 170; // Úvodní zpoždění před opakováním
+                    } else if (aktualniCas >= lastMoveXTime) {
+                        // Plynulý posun během držení každých 75 ms bez nutnosti vracet joystick do nuly
+                        if (currentDirX == -1) tetris.moveLeft();
+                        else tetris.moveRight();
+                        userMove = true;
+                        lastMoveXTime = aktualniCas + 75;
+                    }
+                } else {
+                    lastDirX = 0;
+                }
+
+                // 2. Vertikální pohyb dolů (Zrychlený pád / Soft drop) - plynulé opakování při držení
+                bool isDown = (data.joyY > 2800 || data.btnDown[BTN_DOWN_DOWN]);
+                if (isDown) {
+                    if (!wasDownHeld) {
+                        tetris.update();
+                        userMove = true;
+                        wasDownHeld = true;
+                        casPoslednihoKroku = aktualniCas;
+                        lastDownTime = aktualniCas + 140; // Prodleva před sérií pádu
+                    } else if (aktualniCas >= lastDownTime) {
+                        tetris.update();
+                        userMove = true;
+                        casPoslednihoKroku = aktualniCas;
+                        lastDownTime = aktualniCas + 55;  // Plynulý pád každých 55 ms při držení
+                    }
+                } else {
+                    wasDownHeld = false;
+                }
+
+                // 3. Rotace (Nahoru) - 1 otočení na jedno vychýlení/stisk
+                bool isUp = (data.joyY < 1200 || data.btnDown[BTN_DOWN_UP]);
+                if (isUp && !lastUpState) {
+                    tetris.rotate();
+                    userMove = true;
+                }
+                lastUpState = isUp;
+
+                // 4. Hard drop (okamžitý dopad na středové tlačítko D-Padu)
+                if (data.btnDown[BTN_DOWN_CENTER] && !tetris_lastBtn[BTN_DOWN_CENTER] && !data.joyBtn) {
+                    tetris.boost();
+                    userMove = true;
+                }
+
+                // Pokud hráč pohnul kostkou, hned překreslíme a aktualizujeme skóre
+                if (userMove) {
+                    if (!data.switch1) {
+                        checkAndUpdateHighScore("tetris", tetris.getScore(), bestScoreTetris);
+                    }
+                    tetris.draw();
+                }
+
+                // 5. Automatický gravitační krok (každých 400 ms), pokud hráč nedrží pád dolů
+                int krokDelay = 400;
+                if (!isDown) {
+                    if (data.switch1) {
+                        // AI Autopilot na přepínači Switch 1 (krok každých 150 ms)
+                        if (aktualniCas - casPoslednihoKroku >= 150) {
+                            casPoslednihoKroku = aktualniCas;
+                            tetris.autoStep();
+                            tetris.draw();
+                        }
+                    } else if (aktualniCas - casPoslednihoKroku >= (unsigned long)krokDelay) {
+                        casPoslednihoKroku = aktualniCas;
+                        tetris.update();
+                        checkAndUpdateHighScore("tetris", tetris.getScore(), bestScoreTetris);
+                        tetris.draw();
+                    }
+                }
+
+                tetrisAudio.update(tetris.getScore(), tetris.isGameOver(),
+                                   data.switch1, GameAudioTracker::SCORE_TETRIS);
+                for (int i = 0; i < 5; i++) tetris_lastBtn[i] = data.btnDown[i];
+                break;
+            }
+
+            // =======================================================
+            // MÓD: WI-FI PŘIPOJENÍ & QR KÓD (Návrh Wi-Fi 1)
+            // =======================================================
+            case MODE_WIFI_CONNECT: {
+                delay = 100; // 10 fps
+                SensorData data = globalState.getSensorData();
+                uint8_t stations = data.wifiStationsCount;
+                static uint8_t lastStations = 255;
+                static int lastDistTenths[SensorData::MAX_WIFI_STATIONS] = {-999, -999, -999, -999};
+                static int8_t lastRssi[SensorData::MAX_WIFI_STATIONS] = {-120, -120, -120, -120};
+                static bool lastStale[SensorData::MAX_WIFI_STATIONS] = {false, false, false, false};
+                static int lastCalib1m = -1;
+
+                // A) STATICKÁ MASKA (Vykreslí se pouze 1x při vstupu do módu)
+                if (needsFullRedraw) {
+                    lastStations = 255;
+                    lastCalib1m = -1;
+                    for (uint8_t i = 0; i < SensorData::MAX_WIFI_STATIONS; i++) {
+                        lastDistTenths[i] = -999;
+                        lastRssi[i] = -120;
+                        lastStale[i] = false;
+                    }
+
+                    // 1. Levý panel (béžovo-oranžový 0xFED7, 0..105 px)
+                    gfx.fillRect(0, 0, 106, 240, 0xFED7);
+
+                    // 2. Pravý panel (čistě bílý, 106..319 px)
+                    gfx.fillRect(106, 0, 214, 240, ST77XX_WHITE);
+
+                    // 3. Rámečky a svislá předělová linka
+                    gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
+                    gfx.drawLine(106, 0, 106, 239, ST77XX_BLACK);
+
+                    // 4. Titulek "WIFI"
+                    gfx.drawTextPartial(29, 16, "WIFI", ST77XX_BLACK, 0xFED7, 2);
+
+                    // 5. Statické popisky
+                    gfx.drawTextPartial(26, 110, "zarizeni:", ST77XX_BLACK, 0xFED7, 1);
+                    gfx.drawTextPartial(16, 152, "VZDALENOST:", ST77XX_BLACK, 0xFED7, 1);
+
+                    // 6. QR kód vycentrovaný na pravém panelu (29x29 modulů, scale=6 -> 174x174 px)
+                    gfx.drawQRCode(126, 33, 6);
+                }
+
+                // B) DYNAMICKÁ ČÁST (Individuální vzdálenost pro každé připojené zařízení)
+                int curDistTenths[SensorData::MAX_WIFI_STATIONS];
+                int8_t curRssi[SensorData::MAX_WIFI_STATIONS];
+                bool curStale[SensorData::MAX_WIFI_STATIONS];
+                bool curCalib1m = data.wifiRssi1mCalibrating;
+                bool infoChanged = needsFullRedraw || (stations != lastStations);
+
+                for (uint8_t i = 0; i < SensorData::MAX_WIFI_STATIONS; i++) {
+                    if (i < stations && data.wifiStationActive[i] && data.wifiStationDistM[i] > 0.1f) {
+                        float dM = data.wifiStationDistM[i];
+                        if (lastDistTenths[i] <= 0 || fabsf(dM - (lastDistTenths[i] / 10.0f)) >= 0.08f) {
+                            curDistTenths[i] = (int)lroundf(dM * 10.0f);
+                        } else {
+                            curDistTenths[i] = lastDistTenths[i];
+                        }
+                        curRssi[i] = data.wifiStationRssi[i];
+                        curStale[i] = data.wifiStationStale[i];
+                    } else {
+                        curDistTenths[i] = 0;
+                        curRssi[i] = -100;
+                        curStale[i] = false;
+                    }
+
+                    if (curDistTenths[i] != lastDistTenths[i] ||
+                        abs((int)curRssi[i] - (int)lastRssi[i]) >= 2 ||
+                        curStale[i] != lastStale[i]) {
+                        infoChanged = true;
+                    }
+                }
+
+                if (infoChanged) {
+                    bool countChanged = needsFullRedraw || (stations != lastStations);
+                    lastStations = stations;
+                    for (uint8_t i = 0; i < SensorData::MAX_WIFI_STATIONS; i++) {
+                        lastDistTenths[i] = curDistTenths[i];
+                        lastRssi[i] = curRssi[i];
+                        lastStale[i] = curStale[i];
+                    }
+
+                    uint16_t wifiColor = (stations > 0) ? 0x07E0 : 0xF800; // Zelená při připojení, červená při 0
+
+                    if (countChanged) {
+                        // 1. Překreslení Wi-Fi ikony a počtu zařízení
+                        gfx.fillRect(20, 46, 66, 48, 0xFED7);
+                        gfx.drawWifiIcon(53, 65, wifiColor, 0xFED7);
+
+                        String sCount = String(stations);
+                        int wCount = sCount.length() * 12;
+                        gfx.fillRect(20, 124, 66, 22, 0xFED7);
+                        gfx.drawTextPartial(53 - wCount / 2, 126, sCount, wifiColor, 0xFED7, 2);
+                    }
+
+                    // 2. Zobrazení vzdáleností pro 0 / 1 / 2 / 3-4 telefony (horní část y=162..220)
+                    gfx.fillRect(2, 162, 103, 59, 0xFED7);
+
+                    auto formatDist = [](int tenths, bool stale, bool allowLongDec) -> String {
+                        if (tenths <= 0) return "---";
+                        if (tenths >= 150) return stale ? ">15m?" : ">15m";
+                        if (!allowLongDec && tenths >= 100 && stale) {
+                            return "~" + String((int)((tenths + 5) / 10)) + "m?";
+                        }
+                        String s = "~" + String(tenths / 10.0f, 1) + "m";
+                        if (stale) s += "?";
+                        return s;
+                    };
+
+                    if (stations == 0) {
+                        String sNone = "---";
+                        int wNone = sNone.length() * 12;
+                        gfx.drawTextPartial(53 - wNone / 2, 184, sNone, ST77XX_BLACK, 0xFED7, 2);
+                    } else if (stations == 1) {
+                        String sDist = formatDist(curDistTenths[0], curStale[0], true);
+                        int wDist = sDist.length() * 12;
+                        uint16_t txtCol = curStale[0] ? 0x8410 : ST77XX_BLACK;
+                        gfx.drawTextPartial(53 - wDist / 2, 172, sDist, txtCol, 0xFED7, 2);
+
+                        if (curRssi[0] < 0 && curRssi[0] > -98) {
+                            String sRssi = String((int)curRssi[0]) + (curStale[0] ? " dBm?" : " dBm");
+                            int wRssi = sRssi.length() * 6;
+                            gfx.drawTextPartial(53 - wRssi / 2, 198, sRssi, 0x4208, 0xFED7, 1);
+                        }
+                    } else if (stations == 2) {
+                        for (uint8_t i = 0; i < 2; i++) {
+                            String row = String(i + 1) + ":" + formatDist(curDistTenths[i], curStale[i], false);
+                            int wRow = row.length() * 12;
+                            uint16_t txtCol = curStale[i] ? 0x8410 : ST77XX_BLACK;
+                            gfx.drawTextPartial(53 - wRow / 2, 164 + i * 22, row, txtCol, 0xFED7, 2);
+                        }
+                        if (curRssi[0] > -98 && curRssi[1] > -98) {
+                            String rssiLine = String((int)curRssi[0]) + "/" + String((int)curRssi[1]) + "dBm";
+                            int wRssi = rssiLine.length() * 6;
+                            gfx.drawTextPartial(53 - wRssi / 2, 210, rssiLine, 0x4208, 0xFED7, 1);
+                        }
+                    } else {
+                        for (uint8_t i = 0; i < stations && i < SensorData::MAX_WIFI_STATIONS; i++) {
+                            String row = String(i + 1) + ":" + formatDist(curDistTenths[i], curStale[i], true);
+                            if (curRssi[i] > -98 && curRssi[i] < 0) {
+                                row += " " + String((int)curRssi[i]) + "dB";
+                            }
+                            uint16_t txtCol = curStale[i] ? 0x8410 : ST77XX_BLACK;
+                            gfx.drawTextPartial(8, 163 + i * 15, row, txtCol, 0xFED7, 1);
+                        }
+                    }
+
+                    // Obnova oddělovací linky a spodního okraje
+                    gfx.drawLine(106, 0, 106, 239, ST77XX_BLACK);
+                }
+
+                // Spodní nápověda / stav 1m kalibrace (y=223..237)
+                if (needsFullRedraw || (int)curCalib1m != lastCalib1m) {
+                    lastCalib1m = (int)curCalib1m;
+                    gfx.fillRect(2, 223, 103, 15, 0xFED7);
+                    const char *hint = curCalib1m ? "KALIB. 1m..." : "[Joy:Kal.1m]";
+                    uint16_t hintCol = curCalib1m ? 0x001F : 0x4208;
+                    int wHint = (int)strlen(hint) * 6;
+                    gfx.drawTextPartial(53 - wHint / 2, 226, hint, hintCol, 0xFED7, 1);
+                    gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
+                    gfx.drawLine(106, 0, 106, 239, ST77XX_BLACK);
+                }
+                break;
+            }
+
+            // =======================================================
+            // MÓD: WI-FI CSI RADAR & DETEKCE POHYBU (Návrh Wi-Fi 2)
+            // =======================================================
+            case MODE_WIFI_RADAR: {
+                delay = 50; // 20 fps
+                SensorData data = globalState.getSensorData();
+
+                static float histCsi[60]; // 60 vzorků (1 vzorek za sekundu = 1 minuta historie)
+                static float periodPeakCsi = 1.0f;
+                static unsigned long lastCsiSampleTime = 0;
+                static bool csiGraphInit = false;
+                static int lastStateBox = -1; // 0 = kalibrace, 1 = klid, 2 = pohyb, 3 = odpojeno
+                static uint8_t lastCalibSec = 255;
+                static bool lastHasClient = false;
+                static uint8_t lastDetStations = 255;
+
+                bool hasClient = (data.wifiStationsCount > 0);
+                unsigned long now = millis();
+
+                if (!csiGraphInit || modeJustChanged || !hasClient) {
+                    for (int i = 0; i < 60; i++) histCsi[i] = 1.0f;
+                    csiGraphInit = true;
+                    periodPeakCsi = 1.0f;
+                    lastCsiSampleTime = now;
+                }
+
+                if (hasClient && data.wifiMotionMetric > periodPeakCsi) {
+                    periodPeakCsi = data.wifiMotionMetric;
+                }
+
+                bool clientAppeared = (hasClient && !lastHasClient);
+
+                // A) STATICKÁ MASKA
+                if (needsFullRedraw || hasClient != lastHasClient) {
+                    lastHasClient = hasClient;
+                    lastDetStations = 255;
+                    lastStateBox = -1;
+                    lastCalibSec = 255;
+
+                    // 1. Bílé pozadí
+                    gfx.fillRect(0, 0, 320, 240, ST77XX_WHITE);
+
+                    // 2. Levá horní část: Titulek
+                    gfx.drawTextPartial(16, 38, "WIFI -->", ST77XX_BLACK, ST77XX_WHITE, 2);
+                    gfx.drawTextPartial(16, 62, "Detection", ST77XX_BLACK, ST77XX_WHITE, 2);
+
+                    // 3. Rámečky a dělící linky
+                    gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
+                    gfx.drawLine(140, 0, 140, 120, ST77XX_BLACK);
+                    gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
+
+                    // Pokud NENÍ připojen žádný mobil, zobrazíme velkou informativní obrazovku
+                    if (!hasClient) {
+                        gfx.fillRect(1, 121, 318, 118, 0xF7BE); // Jemné šedobílé pozadí
+                        gfx.drawTextPartial(22, 145, "CEKAM NA PRIPOJENI...", 0xF800, 0xF7BE, 2);
+                        gfx.drawTextPartial(18, 178, "CSI radar potrebuje telefon pro odraz vln.", ST77XX_BLACK, 0xF7BE, 1);
+                        gfx.drawTextPartial(18, 198, "1. Pripoj se k Wi-Fi: ESP-Demo-Box", 0x001F, 0xF7BE, 1);
+                        gfx.drawTextPartial(18, 216, "2. Nebo naskenuj QR kod v modu Wi-Fi QR.", ST77XX_DARKGREY, 0xF7BE, 1);
+                        gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
+                        gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
+                    }
+                }
+
+                // B) DYNAMICKÁ ČÁST 0 - Stav připojených telefonů v levém horním poli
+                if (needsFullRedraw || data.wifiStationsCount != lastDetStations) {
+                    lastDetStations = data.wifiStationsCount;
+                    gfx.fillRect(10, 86, 124, 30, ST77XX_WHITE);
+                    String sCnt = "Zarizeni: " + String(data.wifiStationsCount);
+                    gfx.drawTextPartial(16, 88, sCnt, hasClient ? 0x03E0 : 0xF800, ST77XX_WHITE, 1);
+                    gfx.drawTextPartial(16, 102, "[Joy: Kalib.]", hasClient ? 0x001F : 0x8410, ST77XX_WHITE, 1);
+                }
+
+                // B) DYNAMICKÁ ČÁST 1 - HORNÍ VÝSTRAŽNÝ / STAVOVÝ BOX (Vpravo nahoře)
+                int currentStateBox;
+                if (!hasClient) {
+                    currentStateBox = 3; // ODPOJENO
+                } else if (data.wifiCsiCalibrating) {
+                    currentStateBox = 0; // KALIBRACE
+                } else if (data.wifiMotionDetected) {
+                    currentStateBox = 2; // POHYB
+                } else {
+                    currentStateBox = 1; // KLID
+                }
+
+                if (needsFullRedraw || currentStateBox != lastStateBox) {
+                    int prevStateBox = lastStateBox;
+                    lastStateBox = currentStateBox;
+
+                    if (currentStateBox == 3) { // ODPOJENO (Žádný mobil)
+                        gfx.fillRect(141, 1, 178, 118, 0xFED7); // Světle oranžová
+                        gfx.drawTextPartial(158, 38, "ZADNY MOBIL", 0xF800, 0xFED7, 2);
+                        gfx.drawTextPartial(170, 68, "Odpojeno", ST77XX_BLACK, 0xFED7, 2);
+                    } else if (currentStateBox == 0) { // KALIBRACE
+                        lastCalibSec = data.wifiCsiCalibSecLeft;
+                        gfx.fillRect(141, 1, 178, 118, 0xFED7); // Světle oranžová/žlutá
+                        gfx.drawTextPartial(168, 38, "KALIBRACE...", ST77XX_BLACK, 0xFED7, 2);
+                        String sLeft = "Zbyva: " + String(data.wifiCsiCalibSecLeft) + "s";
+                        gfx.drawTextPartial(180, 68, sLeft, ST77XX_BLACK, 0xFED7, 2);
+                    } else if (currentStateBox == 2) { // POHYB DETEKOVÁN! (Červený box + ! ! !)
+                        if (prevStateBox == 0 || prevStateBox == 1) {
+                            #ifdef ENABLE_BUZZER
+                            sensorManager.playMotionAlertSound();
+                            #endif
+                        }
+                        gfx.fillRect(141, 1, 178, 118, 0xFCD3); // Lososová/růžovo-červená
+                        gfx.drawTextPartial(175, 42, "!  !  !", 0xF800, 0xFCD3, 4); // Velké červené vykřičníky
+                    } else { // KLID / OK
+                        gfx.fillRect(141, 1, 178, 118, 0xCE79); // Světle zelená
+                        gfx.drawTextPartial(180, 50, "[ KLID ]", 0x03E0, 0xCE79, 3);
+                    }
+                    gfx.drawLine(140, 0, 140, 120, ST77XX_BLACK);
+                    gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
+                } else if (currentStateBox == 0 && data.wifiCsiCalibSecLeft != lastCalibSec) {
+                    lastCalibSec = data.wifiCsiCalibSecLeft;
+                    gfx.fillRect(142, 62, 174, 30, 0xFED7);
+                    String sLeft = "Zbyva: " + String(data.wifiCsiCalibSecLeft) + "s";
+                    gfx.drawTextPartial(180, 68, sLeft, ST77XX_BLACK, 0xFED7, 2);
+                }
+
+                // C) DYNAMICKÁ ČÁST 2 - 60SEKUNDOVÝ DVOJBAREVNÝ GRAF (Peak-hold 1 s vzorky, bez extra posunu při překreslení)
+                if (hasClient) {
+                    bool drawGraphNow = needsFullRedraw || clientAppeared;
+                    if (now - lastCsiSampleTime >= 1000) { // 1 vzorek za sekundu = 60s graf
+                        lastCsiSampleTime = now;
+
+                        // Posun historie
+                        for (int i = 0; i < 59; i++) {
+                            histCsi[i] = histCsi[i + 1];
+                        }
+                        histCsi[59] = (periodPeakCsi > data.wifiMotionMetric) ? periodPeakCsi : data.wifiMotionMetric;
+                        periodPeakCsi = data.wifiMotionMetric;
+                        drawGraphNow = true;
+                    }
+
+                    if (drawGraphNow) {
+                        float thresh = (data.wifiThreshold > 0.1f) ? data.wifiThreshold : 2.4f;
+                        int yThresh = 236 - (int)(constrain(thresh, 0.0f, 8.0f) * 11.0f);
+                        yThresh = constrain(yThresh, 128, 234);
+
+                        int xBase = 2;
+                        int totalW = 316;
+
+                        for (int i = 0; i < 59; i++) {
+                            int x1 = xBase + (i * totalW) / 59;
+                            int x2 = xBase + ((i + 1) * totalW) / 59;
+
+                            int y1 = 236 - (int)(constrain(histCsi[i], 0.0f, 8.0f) * 11.0f);
+                            int y2 = 236 - (int)(constrain(histCsi[i + 1], 0.0f, 8.0f) * 11.0f);
+                            y1 = constrain(y1, 126, 236);
+                            y2 = constrain(y2, 126, 236);
+
+                            for (int px = x1; px <= x2; px++) {
+                                int py = y1 + (y2 - y1) * (px - x1) / (x2 - x1);
+                                py = constrain(py, 126, 236);
+
+                                // 1. Bílé pozadí nad křivkou
+                                if (py > 122) {
+                                    gfx.drawLine(px, 122, px, py - 1, ST77XX_WHITE);
+                                }
+                                // 2. Tmavá křivka
+                                gfx.drawLine(px, py, px, min(py + 1, 236), ST77XX_BLACK);
+
+                                // 3. Výplň pod křivkou:
+                                // Nad prahem (py < yThresh) -> Červená výplň (POHYB)
+                                // Pod prahem (py >= yThresh) -> Zelená výplň (KLID)
+                                if (py + 2 <= yThresh) {
+                                    gfx.drawLine(px, py + 2, px, yThresh, 0xFCD3); // Červená horní zóna poplachu
+                                    if (yThresh + 1 <= 237) {
+                                        gfx.drawLine(px, yThresh + 1, px, 237, 0xCE79); // Zelená spodní klidová zóna
+                                    }
+                                } else if (py + 2 <= 237) {
+                                    gfx.drawLine(px, py + 2, px, 237, 0xCE79); // Zelená klidová zóna
+                                }
+                            }
+                        }
+
+                        // Prahová horizontální čára přes graf
+                        for (int px = 4; px < 316; px += 4) {
+                            gfx.drawLine(px, yThresh, px + 2, yThresh, 0x7BEF); // Šedá čárkovaná linie prahu
+                        }
+
+                        // Časové značky 60s, 30s, 0s
+                        gfx.drawTextPartial(6, 227, "60s", ST77XX_BLACK, 0xCE79, 1);
+                        gfx.drawTextPartial(150, 227, "30s", ST77XX_BLACK, 0xCE79, 1);
+                        gfx.drawTextPartial(296, 227, "0s", ST77XX_BLACK, 0xCE79, 1);
+
+                        // Obnova oddělovacích linek
+                        gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
+                        gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
+                    }
+                }
+                break;
+            }
+
+            // =======================================================
+            case MODE_DOCS: {
+                delay = 50;
+                static int docPage = 0;
+                static int lastDocPage = -1;
+                static bool lastBtnDownL = false;
+                static bool lastBtnDownR = false;
+
+                SensorData data = globalState.getSensorData();
+
+                // Listování stránkami dokumentace:
+                // Dolní tlačítka SW1 (vlevo) a SW3 (vpravo), případně joystick X
+                bool btnL = data.btnDown[0] || (data.joyX < 1000);
+                bool btnR = data.btnDown[2] || (data.joyX > 3000);
+
+                if (btnL && !lastBtnDownL) {
+                    if (docPage > 0) docPage--;
+                }
+                if (btnR && !lastBtnDownR) {
+                    if (docPage < 2) docPage++;
+                }
+                lastBtnDownL = btnL;
+                lastBtnDownR = btnR;
+
+                if (needsFullRedraw || docPage != lastDocPage) {
+                    lastDocPage = docPage;
+                    gfx.clearScreen(0x000F); // Tmavě modrá
+
+                    // Horní lišta
+                    gfx.fillRect(0, 0, 320, 30, 0x01B1);
+                    char header[32];
+                    snprintf(header, sizeof(header), "DOKUMENTACE [%d/3]", docPage + 1);
+                    gfx.drawTextPartial(45, 7, header, ST77XX_YELLOW, 0x01B1, 2);
+                    gfx.drawLine(0, 30, 319, 30, ST77XX_CYAN);
+
+                    // Spodní navigační lišta
+                    gfx.drawLine(0, 215, 319, 215, 0x4208);
+                    gfx.drawTextPartial(15, 222, "[< SW1 / Joy]  Listovat  [SW3 / Joy >]", ST77XX_WHITE, 0x000F, 1);
+
+                    // Obsah stránek dokumentace
+                    switch (docPage) {
+                        case 0: // Úvod a autor
+                            gfx.drawTextPartial(15, 45, "Maturitni prace: ESP-DEMO-BOX", ST77XX_GREEN, 0x000F, 2);
+                            gfx.drawTextPartial(15, 75, "Autor: Nik", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 95, "Platforma: 2x ESP32 (S3 + WROOM)", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 115, "Komunikace: Obousmerny UART s CRC", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 135, "Vybaveni: 2x Displej, IMU, Lasery,", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 155, "  barevny RGB senzor, serva, hry.", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 185, "-> Dalsi stranka: Hardwarove bloky", 0xFD20, 0x000F, 1);
+                            break;
+
+                        case 1: // Hardwarové bloky
+                            gfx.drawTextPartial(15, 45, "HARDWARE & PERIFERIE", ST77XX_CYAN, 0x000F, 2);
+                            gfx.drawTextPartial(15, 75, "Horni panel (ESP32-S3):", ST77XX_YELLOW, 0x000F, 1);
+                            gfx.drawTextPartial(15, 92, "- TFT 320x240, LCD 1602, 7-seg", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 107, "- IMU LSM6DS3, VL53L0X, HC-SR04", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 122, "- TCS34725, DHT11, IR senzory", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 142, "Dolni panel (ESP32-WROOM):", ST77XX_YELLOW, 0x000F, 1);
+                            gfx.drawTextPartial(15, 159, "- Smart Servo LX-16A, MG996R", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 174, "- OLED SSD1306, Joystick, Enkoder", ST77XX_WHITE, 0x000F, 1);
+                            break;
+
+                        case 2: // Filesystém a fotky
+                            gfx.drawTextPartial(15, 45, "FOTKY A PODKLADY", ST77XX_MAGENTA, 0x000F, 2);
+                            gfx.drawTextPartial(15, 75, "Pripraveno pro LittleFS / JPEG:", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 100, "- Pamet Flash: 16 MB celkem", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 120, "- Volny prostor pro data: 7 MB", ST77XX_GREEN, 0x000F, 1);
+                            gfx.drawTextPartial(15, 145, "- Moznost nahrat schemata,", ST77XX_WHITE, 0x000F, 1);
+                            gfx.drawTextPartial(15, 165, "  fotografie konstrukce i texty.", ST77XX_WHITE, 0x000F, 1);
+                            break;
+                    }
+                }
+                break;
+            }
+            
+            // =======================================================
+            case MODE_SLEEP: {
+                Serial.println("\n[SYSTEM] Pozadavek na rezim Light Sleep...");
+
+                // 1. Zhasneme TFT displej a vypneme jeho podsvícení
+                gfx.clearScreen(ST77XX_BLACK);
+                #if defined(PIN_TFT_LED) && (PIN_TFT_LED >= 0)
+                    digitalWrite(PIN_TFT_LED, LOW);
+                #endif
+
+                // 2. Vypneme 3x LED diody na horním panelu
+                #ifdef ENABLE_LEDS
+                    sensorManager.setLeds(false, false, false);
+                #endif
+
+                // 3. Zhasneme 8-LED WS2812B pásek a vestavěnou RGB LED na desce ESP32 (GPIO 38)
+                #ifdef ENABLE_WS2812B
+                    uint32_t offLeds[8] = {0};
+                    sensorManager.setLedStrip(offLeds, 0);
+                    sensorManager.setBuiltinRgb(0, 0, 0);
+                #endif
+
+                // 4. Vypneme a bezpečně zajistíme bzučák před spánkem (HIGH = TICHO)
+                #ifdef ENABLE_BUZZER
+                    sensorManager.prepareBuzzerForSleep();
+                #endif
+
+                // 5. Zhasneme 7-segmentový displej
+                #ifdef ENABLE_74HC595
+                    sensorManager.set7Segment(-1);
+                #endif
+
+                // 6. Zhasneme I2C LCD 1602 displej a jeho podsvícení
+                #ifdef ENABLE_LCD1602
+                    sensorManager.setLCDBacklight(false);
+                #endif
+
+                // 7. Zhasneme LED osvětlení barevného senzoru TCS34725
+                #if defined(PIN_TCS_LED) && (PIN_TCS_LED >= 0)
+                    sensorManager.setColorSensorLed(false);
+                #endif
+
+                // 8. Vyčkáme na uvolnění horního tlačítka!
+                // (Uživatel ho před chvílí 1s držel pro uspání, takže pin 47 je v této chvíli stále LOW.
+                // Kdybychom hned povolili wake-up na LOW úroveň, procesor by se v tu stejnou mikrosekundu okamžitě probudil!)
+                Serial.println("[SYSTEM] Cekam na uvolneni tlacitka TOP...");
+                unsigned long waitBtn = millis();
+                #ifdef PIN_BTN1
+                while (digitalRead(PIN_BTN1) == LOW && (millis() - waitBtn < 3000)) {
+                    vTaskDelay(pdMS_TO_TICKS(40));
+                }
+                #endif
+                vTaskDelay(pdMS_TO_TICKS(200)); // Debounce prodleva pro naprostý klid kontaktů
+
+                // 8. Uvedeme přerušení gyroskopu LSM6DS3 do klidu:
+                // Při mačkání tlačítka nebo držení kufru došlo k pohybu, takže pin INT1 (GPIO 45)
+                // mohl sepnout do HIGH. Přečtením registru 0x1B (WAKE_UP_SRC) vyčistíme příznak a shodíme pin do LOW.
+                #ifdef ENABLE_LSM6DS3
+                Wire.beginTransmission(0x6B);
+                Wire.write(0x1B);
+                Wire.endTransmission(false);
+                Wire.requestFrom((uint8_t)0x6B, (uint8_t)1);
+                if (Wire.available()) Wire.read();
+
+                Wire.beginTransmission(0x6A);
+                Wire.write(0x1B);
+                Wire.endTransmission(false);
+                Wire.requestFrom((uint8_t)0x6A, (uint8_t)1);
+                if (Wire.available()) Wire.read();
+
+                #ifdef PIN_IMU_INT
+                int gyroClearTries = 10;
+                while (digitalRead(PIN_IMU_INT) == HIGH && gyroClearTries-- > 0) {
+                    Wire.beginTransmission(0x6B);
+                    Wire.write(0x1B);
+                    Wire.endTransmission(false);
+                    Wire.requestFrom((uint8_t)0x6B, (uint8_t)1);
+                    if (Wire.available()) Wire.read();
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                g_imuHwInterruptFired = false;
+                #endif
+                #endif
+
+                // 9. Počkáme na bezpečné pozastavení CSI/promiskuitního RX v Core 0 a vypneme Wi-Fi před spánkem
+                #ifdef ENABLE_WIFI_WEB
+                for (int w = 0; w < 30 && !globalState.isWifiSleepPaused(); w++) {
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                esp_wifi_set_csi(false);
+                esp_wifi_set_promiscuous(false);
+                esp_wifi_stop();
+                vTaskDelay(pdMS_TO_TICKS(50));
+                #endif
+
+                // 10. Vyprázdníme sériové buffery
+                Serial.println("[SYSTEM] Vstupuji do Light Sleep (probuzeni tuknutim prstem do kufru nebo stiskem tlacitka)...");
+                Serial.flush();
+                #ifdef ENABLE_UART_ESP
+                    SerialESP.flush();
+                #endif
+
+
+                // Odeslání informace spodnímu panelu, že přecházíme do spánku
+                TopToBottomPacket sleepPkt;
+                memset(&sleepPkt, 0, sizeof(sleepPkt));
+                sleepPkt.startByte = UART_FRAME_START_TOP_TO_BOTTOM; // 0xAA
+                sleepPkt.currentMode = (uint8_t)MODE_SLEEP;
+                sleepPkt.endByte = UART_FRAME_END; // 0xFE
+                sleepPkt.checksum = calculateChecksum((const uint8_t*)&sleepPkt, sizeof(TopToBottomPacket) - 2);
+
+                SerialESP.write((const uint8_t*)&sleepPkt, sizeof(TopToBottomPacket));
+                SerialESP.flush(); // Počkáme, až všechny bajty fyzicky odejdou z TX pinu do drátu
+                vTaskDelay(pdMS_TO_TICKS(150)); // Krátká pauza, aby to spodní panel stihl zpracovat
+
+                while (SerialESP.available()) {
+                    SerialESP.read();
+                }
+
+                // 11. Nastavení hardwarových zdrojů probuzení:
+                // A) Horní tlačítko (stisk spojí na GND = LOW úroveň)
+                #ifdef PIN_BTN1
+                    gpio_wakeup_enable((gpio_num_t)PIN_BTN1, GPIO_INTR_LOW_LEVEL);
+                #endif
+
+                // B) Gyroskop LSM6DS3 (INT1 – puls HIGH při otřesu/ťuknutí prstem)
+                #ifdef PIN_IMU_INT
+                    gpio_wakeup_enable((gpio_num_t)PIN_IMU_INT, GPIO_INTR_HIGH_LEVEL);
+                #endif
+
+                // C) UART linka (RX) - probuzení od spodního panelu při stisku tlačítka dole
+                #if defined(ENABLE_UART_ESP) && defined(UART_ESP_RX)
+                if (digitalRead(UART_ESP_RX) == HIGH) {
+                    gpio_wakeup_enable((gpio_num_t)UART_ESP_RX, GPIO_INTR_LOW_LEVEL);
+                }
+                #endif
+
+                esp_sleep_enable_gpio_wakeup();
+
+                // 12. VSTUP DO SKUTEČNÉHO LEHKÉHO SPÁNKU
+                esp_light_sleep_start();
+
+                // ===================================================
+                // 13. PROBUZENÍ! (Kód pokračuje okamžitě zde)
+                // ===================================================
+                esp_sleep_wakeup_cause_t duvod = esp_sleep_get_wakeup_cause();
+
+                // Okamžitě odečteme stav pinů a periferií PŘED jakýmikoliv prodlevami:
+                #ifdef PIN_BTN1
+                bool btn1Pressed = (digitalRead(PIN_BTN1) == LOW);
+                #else
+                bool btn1Pressed = false;
+                #endif
+
+                #ifdef PIN_IMU_INT
+                bool imuPinActive = (digitalRead(PIN_IMU_INT) == HIGH);
+                bool imuIsrFired = g_imuHwInterruptFired;
+                // Přečteme registr WAKE_UP_SRC (0x1B) z gyroskopu LSM6DS3
+                uint8_t lsmWakeSrc = 0;
+                Wire.beginTransmission(0x6B);
+                Wire.write(0x1B);
+                Wire.endTransmission(false);
+                Wire.requestFrom((uint8_t)0x6B, (uint8_t)1);
+                if (Wire.available()) lsmWakeSrc = Wire.read();
+                if (lsmWakeSrc == 0) {
+                    Wire.beginTransmission(0x6A);
+                    Wire.write(0x1B);
+                    Wire.endTransmission(false);
+                    Wire.requestFrom((uint8_t)0x6A, (uint8_t)1);
+                    if (Wire.available()) lsmWakeSrc = Wire.read();
+                }
+                bool gyroWoke = imuIsrFired || imuPinActive || ((lsmWakeSrc & 0x0F) != 0);
+                #else
+                bool gyroWoke = false;
+                uint8_t lsmWakeSrc = 0;
+                bool imuIsrFired = false;
+                bool imuPinActive = false;
+                #endif
+
+                #if defined(ENABLE_UART_ESP) && defined(UART_ESP_RX)
+                bool uartActive = (digitalRead(UART_ESP_RX) == LOW) || (SerialESP.available() > 0);
+                #else
+                bool uartActive = false;
+                #endif
+
+                // Okamžitě deaktivujeme wake-up, aby se neopakovalo
+                esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+                #ifdef PIN_BTN1
+                    gpio_wakeup_disable((gpio_num_t)PIN_BTN1);
+                #endif
+                #ifdef PIN_IMU_INT
+                    gpio_wakeup_disable((gpio_num_t)PIN_IMU_INT);
+                #endif
+                #if defined(ENABLE_UART_ESP) && defined(UART_ESP_RX)
+                    gpio_wakeup_disable((gpio_num_t)UART_ESP_RX);
+                #endif
+
+                #ifdef ENABLE_UART_ESP
+                // Okamžitě pošleme probouzecí puls pro spodní panel (probudí ho na GPIO 16)
+                SerialESP.write((uint8_t)0x00);
+                SerialESP.flush();
+                #endif
+
+                // Pokud byl probuzen tlačítkem, počkáme na jeho uvolnění, aby neprokliklo v Menu
+                #ifdef PIN_BTN1
+                if (btn1Pressed) {
+                    while (digitalRead(PIN_BTN1) == LOW) {
+                        vTaskDelay(pdMS_TO_TICKS(20));
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                }
+                #endif
+
+                // Znovu zapneme Wi-Fi
+                #ifdef ENABLE_WIFI_WEB
+                esp_wifi_start();
+                #endif
+
+                #if defined(PIN_TFT_LED) && (PIN_TFT_LED >= 0)
+                    digitalWrite(PIN_TFT_LED, HIGH);
+                #endif
+
+                #ifdef ENABLE_BUZZER
+                    sensorManager.restoreBuzzerAfterSleep();
+                #endif
+
+                #ifdef ENABLE_LCD1602
+                    sensorManager.setLCDBacklight(true);
+                #endif
+
+                // Znovu rozsvítíme LED osvětlení barevného senzoru TCS34725
+                #if defined(PIN_TCS_LED) && (PIN_TCS_LED >= 0)
+                    sensorManager.setColorSensorLed(true);
+                #endif
+
+                sensorManager.setLeds(0,1,0);
+
+                Serial.printf("\n[SYSTEM] Probudil jsem se z Light Sleep! (Duvod kod: %d) -> ", (int)duvod);
+                if (gyroWoke) {
+                    Serial.printf("PROBUZENO OTRESEM / TUKNUTIM DO GYROSKOPU! (src=0x%02X, isr=%d, pin=%d)\n",
+                                  lsmWakeSrc, (int)imuIsrFired, (int)imuPinActive);
+                } else if (uartActive || (!btn1Pressed && !gyroWoke)) {
+                    Serial.printf("PROBUZENO ZE SPODNIHO PANELU (UART)! (dostupno bajtu: %d)\n",
+                                  SerialESP.available());
+                } else if (btn1Pressed) {
+                    Serial.println("PROBUZENO STISKEM HORNIHO TLACITKA (GPIO 47)!");
+                } else {
+                    Serial.printf("PROBUZENO JINYM ZDROJEM: %d\n", (int)duvod);
+                }
+
+                // Krátká prodleva na stabilizaci po probuzení
+                vTaskDelay(pdMS_TO_TICKS(100));
+
+                // Vrátíme se do Hlavního Menu
+                globalState.setMode(MODE_MAIN);
+                break;
+            }
+
             // =======================================================
         }
 

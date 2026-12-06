@@ -406,20 +406,21 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
                     <h3>Přepnout mód na displeji</h3>
                 </div>
                 <div class="modes-grid">
-                    <button class="mode-btn" onclick="setAppMode(0)">🏠 Menu</button>
+                    <button class="mode-btn" onclick="setAppMode(0)">🏠 Hlavní mód</button>
                     <button class="mode-btn" onclick="setAppMode(1)">🧭 Gyroskop</button>
-                    <button class="mode-btn" onclick="setAppMode(2)">🐍 Hra Snake</button>
-                    <button class="mode-btn" onclick="setAppMode(3)">🐦 Hra Flappy</button>
-                    <button class="mode-btn" onclick="setAppMode(4)">🔢 Hra 2048</button>
-                    <button class="mode-btn" onclick="setAppMode(5)">🧱 Hra Tetris</button>
-                    <button class="mode-btn" onclick="setAppMode(6)">📏 Měření vzdál.</button>
-                    <button class="mode-btn" onclick="setAppMode(7)">🛣️ Sledovač čáry</button>
-                    <button class="mode-btn" onclick="setAppMode(8)">📶 Wi-Fi QR kód</button>
-                    <button class="mode-btn" onclick="setAppMode(9)">📡 CSI Radar</button>
-                    <button class="mode-btn" onclick="setAppMode(10)">🦾 Serva & Rameno</button>
-                    <button class="mode-btn" onclick="setAppMode(12)">🎨 Barevný senzor</button>
-                    <button class="mode-btn" onclick="setAppMode(13)">☀️ Světelný mód</button>
-                    <button class="mode-btn mode-sleep-btn" onclick="setAppMode(14)">💤 Uspat box (Spánek)</button>
+                    <button class="mode-btn" onclick="setAppMode(2)">📏 Měření vzdálenosti</button>
+                    <button class="mode-btn" onclick="setAppMode(3)">🎨 Barevný senzor</button>
+                    <button class="mode-btn" onclick="setAppMode(4)">☀️ Světelný mód</button>
+                    <button class="mode-btn" onclick="setAppMode(5)">🛣️ Sledování čáry</button>
+                    <button class="mode-btn" onclick="setAppMode(6)">🦾 Ovládání serv</button>
+                    <button class="mode-btn" onclick="setAppMode(7)">🐍 Snake</button>
+                    <button class="mode-btn" onclick="setAppMode(8)">🐦 Flappy Bird</button>
+                    <button class="mode-btn" onclick="setAppMode(9)">🔢 2048</button>
+                    <button class="mode-btn" onclick="setAppMode(10)">🧱 Tetris</button>
+                    <button class="mode-btn" onclick="setAppMode(11)">📶 Wi-Fi připojení</button>
+                    <button class="mode-btn" onclick="setAppMode(12)">📡 Wi-Fi radar</button>
+                    <button class="mode-btn" onclick="setAppMode(13)">📄 Dokumentace</button>
+                    <button class="mode-btn mode-sleep-btn" onclick="setAppMode(14)">💤 Úsporný režim</button>
                 </div>
             </div>
 
@@ -1461,9 +1462,9 @@ let currentAppMode = 0;         // Aktuální běžící mód na displeji ESP32
 
 // Názvy jednotlivých režimů boxu
 const modeNames = [
-    "Hlavní menu", "Gyroskop", "Hra Snake", "Hra Flappy", "Hra 2048", "Hra Tetris",
-    "Měření vzdálenosti", "Sledování čáry (IR)", "Wi-Fi QR spojení", "Wi-Fi CSI Radar",
-    "Ovládání serv", "Dokumentace", "Barevný senzor", "Světelný mód", "Spánkový režim"
+    "Hlavní mód", "Gyroskop", "Měření vzdálenosti", "Barevný senzor", "Světelný mód",
+    "Sledování čáry", "Ovládání serv", "Snake", "Flappy Bird", "2048", "Tetris",
+    "Wi-Fi připojení", "Wi-Fi radar", "Dokumentace", "Úsporný režim"
 ];
 
 // --- 1. SPUSŤ PO NAČTENÍ STRÁNKY ---

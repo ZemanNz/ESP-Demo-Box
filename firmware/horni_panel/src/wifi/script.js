@@ -13,9 +13,9 @@ let currentAppMode = 0;         // Aktuální běžící mód na displeji ESP32
 
 // Názvy jednotlivých režimů boxu
 const modeNames = [
-    "Hlavní menu", "Gyroskop", "Hra Snake", "Hra Flappy", "Hra 2048", "Hra Tetris",
-    "Měření vzdálenosti", "Sledování čáry (IR)", "Wi-Fi QR spojení", "Wi-Fi CSI Radar",
-    "Ovládání serv", "Dokumentace", "Barevný senzor", "Světelný mód", "Spánkový režim"
+    "Hlavní mód", "Gyroskop", "Měření vzdálenosti", "Barevný senzor", "Světelný mód",
+    "Sledování čáry", "Ovládání serv", "Snake", "Flappy Bird", "2048", "Tetris",
+    "Wi-Fi připojení", "Wi-Fi radar", "Dokumentace", "Úsporný režim"
 ];
 
 // --- 1. SPUSŤ PO NAČTENÍ STRÁNKY ---

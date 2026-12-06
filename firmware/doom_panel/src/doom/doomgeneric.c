@@ -1,0 +1,34 @@
+#include <stdio.h>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
+
+#include "m_argv.h"
+
+#include "doomgeneric.h"
+
+pixel_t* DG_ScreenBuffer = NULL;
+
+void M_FindResponseFile(void);
+void D_DoomMain (void);
+
+
+void doomgeneric_Create(int argc, char **argv)
+{
+	// save arguments
+    myargc = argc;
+    myargv = argv;
+
+	M_FindResponseFile();
+
+#ifdef ESP_PLATFORM
+	DG_ScreenBuffer = heap_caps_malloc(DOOMGENERIC_RESX * DOOMGENERIC_RESY * sizeof(pixel_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+	DG_ScreenBuffer = malloc(DOOMGENERIC_RESX * DOOMGENERIC_RESY * sizeof(pixel_t));
+#endif
+
+	DG_Init();
+
+	D_DoomMain ();
+}
+

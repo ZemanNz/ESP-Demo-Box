@@ -5,6 +5,7 @@
 
 #include "GraphicsManager.h"
 #include "SensorManager.h"
+#include "UartProtocol.h"
 // Objekt gfx je deklarován v GraphicsManager.h a vytvořen v GraphicsManager.cpp
 
 // Globální instance UART1 pro komunikaci se spodním panelem
@@ -317,25 +318,53 @@ bool initializeAllHardware() {
     String bottomErrReason = "";
 
     unsigned long uartStart = millis();
+    SerialESP.setTimeout(150);
     while (millis() - uartStart < 2500) { // Timeout 2.5 s
         if (SerialESP.available()) {
-            String msg = SerialESP.readStringUntil('\n');
-            msg.trim();
-            if (msg.length() > 0) {
-                uartLinkOk = true; // Zpráva dorazila -> kabelové spojení funguje!
+            int peekByte = SerialESP.peek();
+
+            // A) Spodni panel uz normalne bezi (napr. po navratu z DOOM / soft resetu)
+            //    a streamuje binarni pakety BottomToTopPacket (0x55 ... XOR ... 0xFE)
+            if (peekByte == UART_FRAME_START_BOTTOM_TO_TOP) {
+                if (SerialESP.available() >= (int)sizeof(BottomToTopPacket)) {
+                    BottomToTopPacket pkt;
+                    SerialESP.readBytes(reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt));
+                    uint8_t crc = calculateChecksum(
+                        reinterpret_cast<const uint8_t*>(&pkt),
+                        sizeof(BottomToTopPacket) - 2
+                    );
+                    if (pkt.endByte == UART_FRAME_END && pkt.checksum == crc) {
+                        uartLinkOk = true;
+                        bottomHwOk = true;
+                        Serial.println("[POST] Spodni panel uz bezi (platny UART paket) -> BOOT OK!");
+                        break;
+                    }
+                }
+            }
+            // B) Klasicky studeny start: textovy handshake "BOOT:READY" / "BOOT:ERR:..."
+            else if (peekByte == 'B') {
+                String msg = SerialESP.readStringUntil('\n');
+                msg.trim();
                 if (msg == "BOOT:READY") {
+                    uartLinkOk = true;
                     bottomHwOk = true;
                     SerialESP.println("BOOT:START");
                     break;
                 } else if (msg.startsWith("BOOT:ERR:")) {
+                    uartLinkOk = true;
                     bottomHwOk = false;
                     bottomErrReason = msg.substring(9);
                     break;
                 }
+            } else {
+                // Zahodime nesynchronizovany bajt (napr. rozpuleny binarni paket)
+                SerialESP.read();
+                continue;
             }
         }
         delay(10);
     }
+    SerialESP.setTimeout(1000);
 
     if (!uartLinkOk) {
         allPassed = false;

@@ -19,7 +19,7 @@
 // =============================================================================
 struct TopToBottomPacket {
     uint8_t  startByte;              // 0xAA
-    uint8_t  currentMode;            // Aktuální AppMode (např. MODE_GAME_SNAKE, MODE_SERVA, ...)
+    uint8_t  currentMode;            // Aktuální AppMode (např. MODE_GAME_SNAKE, MODE_SERVOS, ...)
     bool     overrideAutonomy;       // true = horní panel plně řídí periferie; false = dolní panel má autonomii
 
     // Příkazy pro serva a motor

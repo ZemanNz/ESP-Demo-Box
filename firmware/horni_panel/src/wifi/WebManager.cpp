@@ -173,7 +173,7 @@ void WebManager::handleClientMessage(AsyncWebSocketClient *client, uint8_t *data
     // 1. Příkaz pro změnu aktivního režimu na displeji ESP32
     if (strcmp(cmd, "setMode") == 0) {
         int mode = doc["mode"] | -1;            // Načteme číslo požadovaného módu
-        if (mode >= MODE_MAIN_MENU && mode <= MODE_SLEEP) {
+        if (mode >= MODE_MAIN && mode <= MODE_SLEEP) {
             pState->setMode((AppMode)mode);     // Uložíme do SystemState (vláknově bezpečně přes mutex)
         }
     }
@@ -204,8 +204,8 @@ void WebManager::handleClientMessage(AsyncWebSocketClient *client, uint8_t *data
     }
     // 6. Příkaz pro nastavení barvy a jasu na RGB LED pásku WS2812B
     else if (strcmp(cmd, "setLedStrip") == 0) {
-        // V MODE_SVETLO pásek nesmí svítit, aby neoslňoval fotodiody
-        if (pState->getMode() != MODE_SVETLO) {
+        // V MODE_LIGHT pásek nesmí svítit, aby neoslňoval fotodiody
+        if (pState->getMode() != MODE_LIGHT) {
             uint8_t r = doc["r"] | 0;               // Červená složka (0-255)
             uint8_t g = doc["g"] | 0;               // Zelená složka (0-255)
             uint8_t b = doc["b"] | 0;               // Modrá složka (0-255)
@@ -381,7 +381,7 @@ void WebManager::update() {
     // 3. Řízení CSI radaru a promiskuitního RSSI snímání podle aktivního módu
     if (pState) {
         AppMode currentMode = pState->getMode();
-        if (currentMode == MODE_WIFI_DETECTION) {
+        if (currentMode == MODE_WIFI_RADAR) {
             wifiCsiManager.setDistanceActiveMode(false);
             if (!wifiCsiManager.isRunning()) {
                 wifiCsiManager.start();
@@ -394,17 +394,17 @@ void WebManager::update() {
             if (wifiCsiManager.isRunning()) {
                 wifiCsiManager.stop();
             }
-            wifiCsiManager.setDistanceActiveMode(currentMode == MODE_WIFI_SPOJENI);
-            if (currentMode == MODE_WIFI_SPOJENI && pState->popRssi1mCalibrationRequested()) {
+            wifiCsiManager.setDistanceActiveMode(currentMode == MODE_WIFI_CONNECT);
+            if (currentMode == MODE_WIFI_CONNECT && pState->popRssi1mCalibrationRequested()) {
                 wifiCsiManager.startRssi1mCalibration(1500);
             }
         }
 
         // Neustálé měření síly signálu a vzdálenosti mobilů (v QR módu i s aktivními sondami)
-        wifiCsiManager.updateDistanceContinuous(currentMode == MODE_WIFI_SPOJENI);
+        wifiCsiManager.updateDistanceContinuous(currentMode == MODE_WIFI_CONNECT);
 
         if (ws.count() > 0 &&
-            (currentMode == MODE_WIFI_DETECTION || currentMode == MODE_WIFI_SPOJENI)) {
+            (currentMode == MODE_WIFI_RADAR || currentMode == MODE_WIFI_CONNECT)) {
             unsigned long nowPing = millis();
             if (nowPing - lastWsPingMs >= 1000UL && wifiCsiManager.hasSilentStation(400UL)) {
                 lastWsPingMs = nowPing;
