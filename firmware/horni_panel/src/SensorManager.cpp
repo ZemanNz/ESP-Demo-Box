@@ -990,21 +990,50 @@ void SensorManager::set7SegmentText(const char* text) {
 #endif
 }
 
-// I2C LCD 1602
+// I2C LCD 1602 (bez mazání mezerami a se zapamatováním obsahu proti problikávání)
+static char s_lastLcdLine1[17] = {0};
+static char s_lastLcdLine2[17] = {0};
+static bool s_lcdLine1Valid = false;
+static bool s_lcdLine2Valid = false;
+
+static void formatLcdLine16(const char* src, char dst[17]) {
+    size_t i = 0;
+    if (src) {
+        while (i < 16 && src[i] != '\0') {
+            dst[i] = src[i];
+            i++;
+        }
+    }
+    while (i < 16) {
+        dst[i++] = ' ';
+    }
+    dst[16] = '\0';
+}
+
 void SensorManager::writeLCD1602(const char* line1, const char* line2) {
 #ifdef ENABLE_LCD1602
+    char buf[17];
     if (line1) {
-        lcd.setCursor(0, 0);
-        lcd.print("                ");
-        lcd.setCursor(0, 0);
-        lcd.print(line1);
+        formatLcdLine16(line1, buf);
+        if (!s_lcdLine1Valid || strcmp(buf, s_lastLcdLine1) != 0) {
+            lcd.setCursor(0, 0);
+            lcd.print(buf);
+            memcpy(s_lastLcdLine1, buf, sizeof(buf));
+            s_lcdLine1Valid = true;
+        }
     }
     if (line2) {
-        lcd.setCursor(0, 1);
-        lcd.print("                ");
-        lcd.setCursor(0, 1);
-        lcd.print(line2);
+        formatLcdLine16(line2, buf);
+        if (!s_lcdLine2Valid || strcmp(buf, s_lastLcdLine2) != 0) {
+            lcd.setCursor(0, 1);
+            lcd.print(buf);
+            memcpy(s_lastLcdLine2, buf, sizeof(buf));
+            s_lcdLine2Valid = true;
+        }
     }
+#else
+    (void)line1;
+    (void)line2;
 #endif
 }
 
@@ -1017,9 +1046,14 @@ void SensorManager::setLCDBacklight(bool on) {
     if (on) {
         lcd.backlight();
         lcd.display();
+        // Po probuzení vynutíme kompletní překreslení obou řádků
+        s_lcdLine1Valid = false;
+        s_lcdLine2Valid = false;
     } else {
         lcd.noBacklight();
         lcd.noDisplay();
     }
+#else
+    (void)on;
 #endif
 }

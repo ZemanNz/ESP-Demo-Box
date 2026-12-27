@@ -244,4 +244,17 @@ V referenční bakalářské práci (`bakalarka_kufr.pdf`) byl zdroj **`24 V / 5
 
 ## 11. Provozní měření celého boxu (normální firmware na `main`)
 
-*(Doplníme po přehrání hlavního firmwaru z větve `main` a změření reálného provozu při pohybu a přepínání módů.)*
+Měření proběhlo po přehrání hlavního firmwaru z větve `main` přímo z vestavěného vstupního panelmetru `DSN-VC288` (na `12 V` větvi před oběma step-down měniči):
+
+| Stav | $U_{\text{in}}$ [V] | $I_{\text{in}}$ [A] | $P_{\text{in}}$ [W] | Odhad $I_{\text{in}}$ (sekce 6) | Odhad $P_{\text{in}}$ (sekce 6) | Rezerva zdroje (`12 V / 2 A`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Typické používání** (hlavní menu, měření vzdálenosti, bez pohybu serv) | **12,1** | **0,27** | **3,27** | *(0,50 A s 1 servem)* | *(6,04 W s 1 servem)* | **1,73 A (86,5 %)** / **20,73 W (86,4 %)** |
+| **Reálné provozní maximum** (`main` FW) | **11,6** | **1,61** | **18,68** | 1,59 A | 19,12 W | **0,39 A (19,5 %)** / **5,32 W (22,2 %)** |
+
+- **Výpočty reálného příkonu:**
+  $$P_{\text{in,typ}} = 12{,}1 \cdot 0{,}27 = \mathbf{3{,}27\text{ W}}$$
+  $$P_{\text{in,max}} = 11{,}6 \cdot 1{,}61 = \mathbf{18{,}68\text{ W}}$$
+- **Porovnání s dřívějšími daty a odhadem (sekce 1, 6 a 10.3):**
+  - **Typický provoz bez pohybu serv (`0,27 A @ 12,1 V`):** téměř přesně odpovídá dříve naměřenému klidovému základu celého boxu (`0,26 A @ 12,1 V = 3,15 W` ze sekce 1, rozdíl pouze `+0,01 A` za běžící senzory a displeje). Odhad `0,50 A` ze sekce 6 zahrnoval navíc aktivní pohyb jednoho serva (`2,28 W` na `6,5 V`). Zdroj `12 V / 2 A` je tak v běžném provozu zatížen jen z cca **13,5 %**!
+  - **Provozní maximum (`1,61 A @ 11,6 V`):** oproti teoretickému odhadu **1,59 A** / **19,12 W** se liší jen o **+0,02 A (+1,3 %)** u proudu a **−0,44 W (−2,3 %)** u příkonu.
+- **Poznámka k poklesu napětí (voltage sag):** Při špičce `1,61 A` kleslo napětí adaptéru z klidových `12,1 V` na **`11,6 V`** ($\Delta U = 0{,}5\text{ V}$, tj. cca `4,1 %`), což je běžný úbytek na vnitřním odporu adaptéru `12 V / 2 A` a přívodních vodičích. Zdroj stále drží bezpečnou rezervu **~20 %** pod jmenovitým limitem `2 A / 24 W`.
