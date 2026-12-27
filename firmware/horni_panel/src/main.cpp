@@ -241,6 +241,65 @@ void updateClassicSevenSegment(unsigned long now) {
     sensorManager.setLeds(data.led_ir, data.led_ult, data.led_laser);
 }
 
+// Sdílený přepočet barvy z TCS34725: stejná reálná barva na LED pásku, v MODE_COLOR i v MODE_MAIN
+// (opraveno zkreslení modré: dříve G*1.35 + B*0.85 dělalo z tmavě modré světle modrou/azurovou)
+static void computeCorrectedRgb(uint16_t rawR, uint16_t rawG, uint16_t rawB,
+                                uint8_t &outR, uint8_t &outG, uint8_t &outB) {
+    float cr = (float)rawR;
+    float cg = (float)rawG * 1.15f; // Mírné posílení zelené (původních 1.35 moc kazilo modrou)
+    float cb = (float)rawB * 1.05f; // Nezkrocená modrá (původních 0.85 ji zesvětlovalo do azurové)
+
+    float maxC = max(cr, max(cg, cb));
+    float minC = min(cr, min(cg, cb));
+    float deltaC = maxC - minC;
+
+    outR = 0; outG = 0; outB = 0;
+    if (deltaC > 8.0f) {
+        float avgC = (cr + cg + cb) / 3.0f;
+        float satFactor = 2.6f; // Vyšší sytost proti vyblednutí
+
+        float rBoost = max(0.0f, avgC + (cr - avgC) * satFactor);
+        float gBoost = max(0.0f, avgC + (cg - avgC) * satFactor);
+        float bBoost = max(0.0f, avgC + (cb - avgC) * satFactor);
+
+        float highest = max(rBoost, max(gBoost, bBoost));
+        if (highest > 0.0f) {
+            float nr = rBoost / highest;
+            float ng = gBoost / highest;
+            float nb = bBoost / highest;
+
+            // Mírná gama korekce odstraní vybledlý pastelový nádech slabších kanálů
+            nr = powf(nr, 1.4f);
+            ng = powf(ng, 1.4f);
+            nb = powf(nb, 1.4f);
+
+            // Pokud jasně převládá modrá, lehce ji ztmavíme, aby odpovídala tmavší modré kostce
+            float scale = 255.0f;
+            if (nb > nr * 1.5f && nb > ng * 1.5f) {
+                scale = 210.0f;
+            }
+
+            outR = (uint8_t)constrain((int)lroundf(nr * scale), 0, 255);
+            outG = (uint8_t)constrain((int)lroundf(ng * scale), 0, 255);
+            outB = (uint8_t)constrain((int)lroundf(nb * scale), 0, 255);
+        }
+    } else if (maxC > 15.0f) {
+        outR = 180; outG = 180; outB = 180;
+    }
+}
+
+// Kompenzace bílého podsvícení TFT displeje (LED pásek svítí sytěji než podsvícené LCD)
+static uint16_t correctedRgbToTft565(uint8_t r, uint8_t g, uint8_t b) {
+    float nr = powf(r / 255.0f, 1.6f);
+    float ng = powf(g / 255.0f, 1.6f);
+    float nb = powf(b / 255.0f, 1.6f);
+    return gfx.color565(
+        (uint8_t)constrain((int)lroundf(nr * 255.0f), 0, 255),
+        (uint8_t)constrain((int)lroundf(ng * 255.0f), 0, 255),
+        (uint8_t)constrain((int)lroundf(nb * 255.0f), 0, 255)
+    );
+}
+
 // 2. Barevný RGB senzor (TCS34725) + Horní LED pásek + Adaptivní PWM LED přisvícení
 void updateClassicColorStrip(unsigned long now) {
     static unsigned long lastRun = 0;
@@ -263,33 +322,8 @@ void updateClassicColorStrip(unsigned long now) {
     if (globalState.getRemoteLedOverride(remoteColor, remoteBright)) {
         sensorManager.setLedStripColor(remoteColor, remoteBright);
     } else {
-        // Přepočet a saturované zesílení barev pro horní LED pásek podle TCS34725
-        float cr = (float)data.colorR;
-        float cg = (float)data.colorG * 1.35f; // Posílení zelené složky
-        float cb = (float)data.colorB * 0.85f; // Mírné zkrocení modré složky
-
-        float maxC = max(cr, max(cg, cb));
-        float minC = min(cr, min(cg, cb));
-        float deltaC = maxC - minC;
-
         uint8_t outR = 0, outG = 0, outB = 0;
-        if (deltaC > 8.0f) {
-            float avgC = (cr + cg + cb) / 3.0f;
-            float satFactor = 2.4f; // Zvýraznění živosti odstínu na pásku
-            
-            float rBoost = max(0.0f, avgC + (cr - avgC) * satFactor);
-            float gBoost = max(0.0f, avgC + (cg - avgC) * satFactor);
-            float bBoost = max(0.0f, avgC + (cb - avgC) * satFactor);
-
-            float highest = max(rBoost, max(gBoost, bBoost));
-            if (highest > 0.0f) {
-                outR = (uint8_t)((rBoost / highest) * 255.0f);
-                outG = (uint8_t)((gBoost / highest) * 255.0f);
-                outB = (uint8_t)((bBoost / highest) * 255.0f);
-            }
-        } else if (maxC > 15.0f) {
-            outR = 180; outG = 180; outB = 180;
-        }
+        computeCorrectedRgb(data.colorR, data.colorG, data.colorB, outR, outG, outB);
 
         uint32_t stripColor = ((uint32_t)outR << 16) | ((uint32_t)outG << 8) | (uint32_t)outB;
         uint8_t stripBright = (stripColor == 0) ? 5 : 25;
@@ -838,16 +872,35 @@ void Task_Sensors(void *pvParameters) {
         }
         lastBtnPressed = isPressed;
 
-        // Přechod do / z MODE_LIGHT: zhasnutí pásku a TCS34725 LED proti rušení světla
+        // Přechod mezi módy: řízení LED nad vzdálenostními senzory a LED barevného senzoru TCS34725
         if (currentMode != prevSensorMode) {
+            auto isGameMode = [](AppMode m) {
+                return m == MODE_GAME_SNAKE || m == MODE_GAME_FLAPPY ||
+                       m == MODE_GAME_2048  || m == MODE_GAME_TETRIS;
+            };
+            bool nowGame = isGameMode(currentMode);
+            bool wasGame = isGameMode(prevSensorMode);
+            bool nowTcsOff = (currentMode == MODE_LIGHT) || nowGame;
+            bool wasTcsOff = (prevSensorMode == MODE_LIGHT) || wasGame;
+
             if (currentMode == MODE_LIGHT) {
                 uint32_t offLeds[8] = {0};
                 sensorManager.setLedStrip(offLeds, 0);
-                sensorManager.setColorSensorLed(false);
                 sensorManager.readPhotoresistors();
-            } else if (prevSensorMode == MODE_LIGHT && currentMode != MODE_SLEEP) {
+            }
+            if (nowTcsOff) {
+                sensorManager.setColorSensorLed(false);
+            } else if (wasTcsOff && currentMode != MODE_SLEEP) {
                 sensorManager.setColorSensorLed(true);
             }
+
+            if (nowGame) {
+                sensorManager.setLeds(false, false, false);
+            } else if (wasGame && currentMode != MODE_SLEEP) {
+                SensorData d = globalState.getSensorData();
+                sensorManager.setLeds(d.led_ir, d.led_ult, d.led_laser);
+            }
+
             prevSensorMode = currentMode;
         }
 
@@ -975,7 +1028,7 @@ void Task_Sensors(void *pvParameters) {
                 }
 
                 #if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
-                                sensorManager.set7SegmentText(snake.isGameOver() ? " gg" : "LOL");
+                                sensorManager.set7Segment(snake.getScore());
                 #endif
                     
                 break;
@@ -1030,9 +1083,9 @@ void Task_Sensors(void *pvParameters) {
                     sensorManager.setBuiltinRgb(0, 5, 0);   // Jemná zelená při hře
                 }
 
-#if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
-                sensorManager.set7SegmentText(flappy.getGameOver() ? " gg" : "LOL");
-#endif
+                #if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
+                                sensorManager.set7Segment(flappy.getScore());
+                #endif
                 break;
             }
 
@@ -1076,9 +1129,9 @@ void Task_Sensors(void *pvParameters) {
                     sensorManager.setBuiltinRgb(0, 5, 0);   // Jemná zelená při hře
                 }
 
-#if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
-                sensorManager.set7SegmentText((g2048.getState() == G2048_GAME_OVER) ? " gg" : "LOL");
-#endif
+                #if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
+                                sensorManager.set7Segment(g2048.getScore());
+                #endif
                 break;
             }
 
@@ -1122,9 +1175,9 @@ void Task_Sensors(void *pvParameters) {
                     sensorManager.setBuiltinRgb(0, 5, 0);   // Jemná zelená, minimální intenzita při hře
                 }
 
-#if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
-                sensorManager.set7SegmentText(tetris.isGameOver() ? " gg" : "LOL");
-#endif
+                #if defined(ENABLE_7SEG_GAME_TEXT) && ENABLE_7SEG_GAME_TEXT
+                                sensorManager.set7Segment(tetris.getScore());
+                #endif
                 break;
             }
 
@@ -1984,23 +2037,25 @@ void Task_Display_UI(void *pvParameters) {
                         gfx.drawCircle(bx, by + 18, 7, COLOR_BORDER);
                     }
 
-                    // J) BAREVNÝ SENZOR (R, G, B zarovnané pod sebou vertikálně vlevo, čtverec náhledu vpravo)
-                    uint8_t r8 = (data.colorR > 255) ? (data.colorR >> 8) : data.colorR;
-                    uint8_t g8 = (data.colorG > 255) ? (data.colorG >> 8) : data.colorG;
-                    uint8_t b8 = (data.colorB > 255) ? (data.colorB >> 8) : data.colorB;
-                    uint16_t curCol565 = gfx.color565(r8, g8, b8);
+                    // J) BAREVNÝ SENZOR (čísla R/G/B = reálné hodnoty ze senzoru, čtverec náhledu = upravená barva)
+                    uint8_t rawR8 = (data.colorR > 255) ? (data.colorR >> 8) : data.colorR;
+                    uint8_t rawG8 = (data.colorG > 255) ? (data.colorG >> 8) : data.colorG;
+                    uint8_t rawB8 = (data.colorB > 255) ? (data.colorB >> 8) : data.colorB;
+                    uint8_t corrR = 0, corrG = 0, corrB = 0;
+                    computeCorrectedRgb(data.colorR, data.colorG, data.colorB, corrR, corrG, corrB);
+                    uint16_t curCol565 = correctedRgbToTft565(corrR, corrG, corrB);
 
-                    if (needsFullRedraw || r8 != lastR || g8 != lastG || b8 != lastB || curCol565 != lastColor565) {
-                        lastR = r8;
-                        lastG = g8;
-                        lastB = b8;
+                    if (needsFullRedraw || rawR8 != lastR || rawG8 != lastG || rawB8 != lastB || curCol565 != lastColor565) {
+                        lastR = rawR8;
+                        lastG = rawG8;
+                        lastB = rawB8;
                         lastColor565 = curCol565;
 
                         // R, G, B hodnoty (0-255) zarovnané pod sebou vertikálně (X: 226)
                         char bufR[10], bufG[10], bufB[10];
-                        snprintf(bufR, sizeof(bufR), "R: %-3d", r8);
-                        snprintf(bufG, sizeof(bufG), "G: %-3d", g8);
-                        snprintf(bufB, sizeof(bufB), "B: %-3d", b8);
+                        snprintf(bufR, sizeof(bufR), "R: %-3d", rawR8);
+                        snprintf(bufG, sizeof(bufG), "G: %-3d", rawG8);
+                        snprintf(bufB, sizeof(bufB), "B: %-3d", rawB8);
                         gfx.drawTextPartial(226, 168, bufR, COLOR_RED, COLOR_CARD_BG, 1);
                         gfx.drawTextPartial(226, 186, bufG, COLOR_GREEN, COLOR_CARD_BG, 1);
                         gfx.drawTextPartial(226, 204, bufB, COLOR_BLUE_ACC, COLOR_CARD_BG, 1);
@@ -2072,14 +2127,19 @@ void Task_Display_UI(void *pvParameters) {
                     lastAngleZ = angZ;
 
                     // 1. Čísla na levém panelu (vymezený obdélník, nepřeteče přes X=120)
-                    gfx.fillRect(30, 67, 88, 22, 0xFED7);
-                    gfx.drawTextPartial(32, 70, String(angX, 1) + "o", ST77XX_BLACK, 0xFED7, 2);
-
-                    gfx.fillRect(30, 112, 88, 22, 0xFED7);
-                    gfx.drawTextPartial(32, 115, String(angY, 1) + "o", ST77XX_BLACK, 0xFED7, 2);
-
-                    gfx.fillRect(30, 157, 88, 22, 0xFED7);
-                    gfx.drawTextPartial(32, 160, String(angZ, 1) + "o", ST77XX_BLACK, 0xFED7, 2);
+                    // Symbol stupně vykreslený přesně nahoru jako horní index (kroužek r=3)
+                    auto drawGyroAngle = [](int rowY, float val) {
+                        gfx.fillRect(30, rowY - 3, 88, 22, 0xFED7);
+                        String sVal = String(val, 1);
+                        gfx.drawTextPartial(32, rowY, sVal, ST77XX_BLACK, 0xFED7, 2);
+                        int degX = 32 + sVal.length() * 12 + 3;
+                        if (degX <= 114) {
+                            gfx.drawCircle(degX, rowY + 2, 3, ST77XX_BLACK);
+                        }
+                    };
+                    drawGyroAngle(70, angX);
+                    drawGyroAngle(115, angY);
+                    drawGyroAngle(160, angZ);
 
                     // Vždy čistě obnovíme předělovou čáru
                     gfx.drawLine(120, 0, 120, 239, ST77XX_BLACK);
@@ -2141,15 +2201,13 @@ void Task_Display_UI(void *pvParameters) {
                     if (data.imuShock) {
                         gfx.fillRect(4, 194, 112, 40, ST77XX_RED);
                         gfx.drawRect(4, 194, 112, 40, ST77XX_WHITE);
-                        gfx.drawTextPartial(8, 199, "! DRBNUTI !", ST77XX_WHITE, ST77XX_RED, 1);
-                        char bufG[18];
-                        snprintf(bufG, sizeof(bufG), "Sila: %.2fg", data.imuShockG);
-                        gfx.drawTextPartial(12, 217, bufG, ST77XX_YELLOW, ST77XX_RED, 1);
+                        // "DRBNUTI" size 2 = 84x16 px -> vycentrované v boxu (4, 194, 112, 40)
+                        gfx.drawTextPartial(18, 206, "DRBNUTI", ST77XX_WHITE, ST77XX_RED, 2);
                     } else {
                         gfx.fillRect(4, 194, 112, 40, 0x1AE4); // Tmavě tyrkysová
                         gfx.drawRect(4, 194, 112, 40, ST77XX_BLACK);
-                        gfx.drawTextPartial(14, 199, "STAV: KLID", ST77XX_WHITE, 0x1AE4, 1);
-                        gfx.drawTextPartial(8, 217, "Citl: 1 (125mg)", 0xCE59, 0x1AE4, 1);
+                        // "KLID" size 2 = 48x16 px -> vycentrované v boxu (4, 194, 112, 40)
+                        gfx.drawTextPartial(36, 206, "KLID", ST77XX_WHITE, 0x1AE4, 2);
                     }
                     gfx.drawLine(120, 194, 120, 239, ST77XX_BLACK);
                 }
@@ -2408,9 +2466,12 @@ void Task_Display_UI(void *pvParameters) {
                 static uint8_t lastR = 255, lastG = 255, lastB = 255;
                 static int lastSx = -1, lastSy = -1, lastTx = -1, lastTy = -1;
                 
-                uint8_t r8 = data.colorR > 255 ? (data.colorR >> 8) : data.colorR;
-                uint8_t g8 = data.colorG > 255 ? (data.colorG >> 8) : data.colorG;
-                uint8_t b8 = data.colorB > 255 ? (data.colorB >> 8) : data.colorB;
+                // Čísla R/G/B = reálné hodnoty ze senzoru, vzorek a šipka = upravená barva
+                uint8_t rawR8 = data.colorR > 255 ? (data.colorR >> 8) : data.colorR;
+                uint8_t rawG8 = data.colorG > 255 ? (data.colorG >> 8) : data.colorG;
+                uint8_t rawB8 = data.colorB > 255 ? (data.colorB >> 8) : data.colorB;
+                uint8_t r8 = 0, g8 = 0, b8 = 0;
+                computeCorrectedRgb(data.colorR, data.colorG, data.colorB, r8, g8, b8);
                 
                 // Umístění kruhu nahoru a bez černé kružnice okolo
                 const int cx = 220, cy = 68, radius = 45;
@@ -2448,23 +2509,23 @@ void Task_Display_UI(void *pvParameters) {
                 }
 
                 // B) DYNAMICKÁ ČÁST
-                if (needsFullRedraw || abs((int)r8 - lastR) > 2 || abs((int)g8 - lastG) > 2 || abs((int)b8 - lastB) > 2) {
-                    lastR = r8;
-                    lastG = g8;
-                    lastB = b8;
+                if (needsFullRedraw || abs((int)rawR8 - lastR) > 2 || abs((int)rawG8 - lastG) > 2 || abs((int)rawB8 - lastB) > 2) {
+                    lastR = rawR8;
+                    lastG = rawG8;
+                    lastB = rawB8;
 
-                    // 1. Čísla na levém panelu (vymezený obdélník, nepřeteče přes X=120)
+                    // 1. Reálná naměřená čísla na levém panelu (vymezený obdélník, nepřeteče přes X=120)
                     gfx.fillRect(36, 82, 82, 22, 0xFED7);
-                    gfx.drawTextPartial(38, 85, String(r8), ST77XX_BLACK, 0xFED7, 2);
+                    gfx.drawTextPartial(38, 85, String(rawR8), ST77XX_BLACK, 0xFED7, 2);
 
                     gfx.fillRect(36, 132, 82, 22, 0xFED7);
-                    gfx.drawTextPartial(38, 135, String(g8), ST77XX_BLACK, 0xFED7, 2);
+                    gfx.drawTextPartial(38, 135, String(rawG8), ST77XX_BLACK, 0xFED7, 2);
 
                     gfx.fillRect(36, 182, 82, 22, 0xFED7);
-                    gfx.drawTextPartial(38, 185, String(b8), ST77XX_BLACK, 0xFED7, 2);
+                    gfx.drawTextPartial(38, 185, String(rawB8), ST77XX_BLACK, 0xFED7, 2);
 
                     // 2. Velký vzorek detekované barvy přes celou dolní pravou část (od X: 121 do 319, Y: 131 do 238)
-                    uint16_t sampleColor = gfx.color565(r8, g8, b8);
+                    uint16_t sampleColor = correctedRgbToTft565(r8, g8, b8);
                     gfx.fillRect(121, 131, 198, 108, sampleColor);
 
                     // 3. Výpočet Hue a aktualizace šipky (kruh je nahoře stabilní bez blikání)
@@ -3943,9 +4004,10 @@ void Task_Display_UI(void *pvParameters) {
                     sensorManager.prepareBuzzerForSleep();
                 #endif
 
-                // 5. Zhasneme 7-segmentový displej
+                // 5. Zhasneme 7-segmentový displej (3 mezery místo "---")
                 #ifdef ENABLE_74HC595
-                    sensorManager.set7Segment(-1);
+                    sensorManager.set7SegmentText("   ");
+                    globalState.update7Segment(-1);
                 #endif
 
                 // 6. Zhasneme I2C LCD 1602 displej a jeho podsvícení

@@ -919,7 +919,20 @@ void SensorManager::set7Segment(int value) {
         globalState.update7Segment(value);
         return;
     } else {
-        long temp = value;
+
+        int cislo = value;
+        int poz_tecky = -1;
+
+        if(cislo >= 1000 && value <= 9999){
+            poz_tecky = 2;
+            cislo = cislo /10; 
+        }else if(cislo >= 10000){
+            poz_tecky = 1;
+            cislo = cislo /100; 
+        }
+
+
+        long temp = cislo;
         for (int i = 0; i < SEG_NUM_DIGITS; i++) {
             int digit = temp % 10;
             byte pattern = (digit >= 0 && digit <= 9) ? segDigits[digit] : 0x00;
@@ -930,6 +943,9 @@ void SensorManager::set7Segment(int value) {
             }
             if (value == 0 && i == 0) {
                 pattern = segDigits[0];
+            }
+            if (i == poz_tecky) {
+                pattern |= 0x80; // zapne desetinnou tečku DP
             }
 
             if (SEG_COMMON_ANODE) pattern = ~pattern;
