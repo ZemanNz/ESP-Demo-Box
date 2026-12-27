@@ -1,0 +1,29 @@
+Sekce;Soucastka / krok;Napeti [V];Namereno [mA];Delta oproti zakladu [mA];Teorie typ. [mA];Teorie max. [mA];P_vetve [W];U_in [V];I_in [A];P_in [W];Poznamka
+6,5V serva;Klid (nic se nehybe);6,5;17,4;0;;;0,113;12,1;0,26;3,15;zakladni odber celeho boxu
+6,5V serva;Chytre servo LX-16A (zatez - max);6,5;1140;1122,6;100;3000;7,410;11,8;0,90;10,62;kratkodobe / zaber s kostkou
+6,5V serva;Chytre servo LX-16A (ustalene);6,5;1000;982,6;100;3000;6,500;11,8;0,90;10,62;ucinnost step-downu cca 85,5 %
+6,5V serva;Klasicke servo MG995/MG996R (pohyb);6,5;350;332,6;170-300;1200-1800;2,275;12,0;0,43;5,16;kratky pohyb
+6,5V serva;Kontinualni servo (konstantni jizda);6,5;200;182,6;200-300;1200-1800;1,300;12,1;0,38;4,60;ucinnost step-downu cca 81,7 %
+6,5V serva;Kontinualni servo (spicka rozjezdu);6,5;1000;982,6;200-300;1200-1800;6,500;12,0;0,53;6,36;obcas blikne 1 A
+6,5V serva;Vsechno dohromady (MAX);6,5;1600;1582,6;;;10,400;11,8;1,20;14,16;rezerva zdroje cca 0,80 A (~40 %)
+5V spodni;0: Samotne ESP32-WROOM-32 (Wi-Fi OFF);5,0;49,0;0;30-68;;0,245;12,2;0,10;1,22;zaklad po resetu
+5V spodni;1: Light Sleep (cely panel);5,0;11,5;-37,5;0,8;;0,058;12,2;;;+DevKit USB-UART + LDO (~10 mA)
+5V spodni;2: + OLED SSD1306 (text);5,0;51,2;2,2;17,3;;0,256;12,2;;;+2,2 mA za malo pixelu textu
+5V spodni;2 + SW1 LED (1x LED);5,0;52,2;3,2;1-5;20;0,261;12,2;;;+1,0 mA za 1. LED u prepinace
+5V spodni;2 + SW1 + SW2 LED (2x LED);5,0;53,2;4,2;2-10;40;0,266;12,2;;;+1,0 mA za 2. LED u prepinace
+5V spodni;3: OLED SSD1306 (cela bila - MAX);5,0;74,2;25,2;23,1;28,9;0,371;12,15;0,12;1,46;+23,0 mA oproti textu
+5V spodni;4: OLED text + WS2812B (jas 8);5,0;61,5;12,5;10-15;;0,308;12,2;0,11;1,34;+10,3 mA za pasek (provozni jas)
+5V spodni;5: OLED text + WS2812B (jas 255 - MAX);5,0;370,0;321,0;288;480;1,850;12,1;0,24;2,90;+318,8 mA za pasek (39,9 mA/LED)
+5V horni;0: Samotne ESP32-S3 + TFT podsviceni;5,0;200;0;142-157;;1,000;12,1;0,17;2,06;ESP32-S3 + TFT BL + klid. senzory
+5V horni;1: Light Sleep (+ TFT podsviceni);5,0;137;-63;0,24+BL;;0,685;12,1;0,15;1,81;mereno na mA rozsahu
+5V horni;2: + aktivni cteni senzoru;5,0;200;0;22-37;58;1,000;12,1;0,17;2,06;prumer pod rozlisenim 10 A rozsahu
+5V horni;3: + TFT bila obrazovka (SPI);5,0;200;0;6,0;15;1,000;12,1;0,17;2,06;pod rozlisenim 10 A rozsahu
+5V horni;4: + LCD 1602 (backlight ON + text);5,0;230;30;21,2;41,6;1,150;12,1;0,18;2,18;+30 mA za podsviceni LCD
+5V horni;5: + 3 horni LED (IR+ULT+LASER);5,0;230;30;;;1,150;12,1;0,18;2,18;soucet kroku 5-7 = +20 mA
+5V horni;6: + TCS34725 LED (PWM 160);5,0;230;30;37;;1,150;12,1;0,18;2,18;soucet kroku 5-7 = +20 mA
+5V horni;7: + bzucak (1 kHz);5,0;250;50;;;1,250;12,1;0,18;2,18;+20 mA (soucet kroku 5+6+7)
+5V horni;8: + 7-segment 888 (21 seg.);5,0;390;190;210;630;1,950;12,1;0,25;3,02;+140 mA (~6,7 mA/segment)
+5V horni;9: + Wi-Fi AP zapnute;5,0;480;280;88-91;283-340;2,400;12,1;0,28;3,39;+90 mA za Wi-Fi AP
+5V horni;10: + WS2812B bila (jas 25);5,0;510;310;31-47;;2,550;12,1;0,29;3,51;+30 mA (~3,8 mA/LED)
+5V horni;11: + WS2812B bila (jas 255 - MAX);5,0;800;600;288;480;4,000;12,0;0,42;5,04;+320 mA (40,0 mA/LED)
+Porovnani;LM2596S (6,5 V ucinnost / IQ);12->6,5;;;80%;IQ=5-10 mA;;12,1;;1,04 W rez.;namereno 81,7-85,5 % + spolecna rezie ~1,04 W
