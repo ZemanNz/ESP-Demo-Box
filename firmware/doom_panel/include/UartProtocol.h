@@ -63,6 +63,8 @@ struct BottomToTopPacket {
     bool     switch1;                // Autopilot
     bool     switch2;                // Chytré servo
 
+    uint8_t  confirmedMode;          // Aktuální AppMode běžící na spodním panelu
+
     uint8_t  checksum;               // XOR všech předchozích bajtů
     uint8_t  endByte;                // 0xFE
 };

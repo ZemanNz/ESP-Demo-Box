@@ -98,6 +98,7 @@ void Task_UART(void *pvParameters) {
 
             outPacket.switch1 = in.switch1;
             outPacket.switch2 = in.switch2;
+            outPacket.confirmedMode = (uint8_t)globalState.getMode();
             outPacket.endByte = UART_FRAME_END; // 0xFE
 
             outPacket.checksum = calculateChecksum(
@@ -231,6 +232,7 @@ void Task_Sensors(void *pvParameters) {
         BottomInputs in = globalState.getInputs();
         AppMode currentMode = globalState.getMode();
         BottomOutputs outputs = globalState.getOutputs();
+        bool modeChanged = globalState.popNeedsUiUpdate();
 
         unsigned long now = millis();
 
@@ -246,8 +248,8 @@ void Task_Sensors(void *pvParameters) {
                 updateClassicServos(in, classicServoAngle, last_stupit_angle, lastSwitch2, smartTargetDeg, contSpeed,
                                     outputs.overrideAutonomy, outputs);
 
-                // 2. Efekt plynulé duhy na spodním LED pásku (každých 250 ms)
-                if (now - lastPrintTime >= 250) {
+                // 2. Efekt plynulé duhy na spodním LED pásku (okamžitě při změně módu, jinak každých 250 ms)
+                if (modeChanged || (now - lastPrintTime >= 250)) {
                     updateClassicRainbowStrip(ledHue);
                 }
                 break;
@@ -311,7 +313,7 @@ void Task_Sensors(void *pvParameters) {
                 }
 
                 // LED pásek: jemná modro-azurová technologická indikace
-                if (now - lastPrintTime >= 250) {
+                if (modeChanged || (now - lastPrintTime >= 250)) {
                     uint32_t servoStrip[8];
                     for (int i = 0; i < 8; i++) servoStrip[i] = (i % 2 == 0) ? 0x002244 : 0x004488;
                     sensorManager.setLedStrip(servoStrip, 8);
@@ -324,7 +326,7 @@ void Task_Sensors(void *pvParameters) {
                 static unsigned long last_snake_led = 0;
                 static int step_snake_counter = 5;
 
-                if (now - last_snake_led >= 400) {
+                if (modeChanged || (now - last_snake_led >= 400)) {
                     last_snake_led = now;
                     uint32_t leds[8] = {0};
                     int appleIndex = 0; // Jablko na začátku pásku (červená)
@@ -374,7 +376,7 @@ void Task_Sensors(void *pvParameters) {
                 static int flappy_pipePos = 0;
                 static int flappy_pipeDir = 1;
 
-                if (now - last_flappy_strip >= 140) {
+                if (modeChanged || (now - last_flappy_strip >= 140)) {
                     last_flappy_strip = now;
                     uint32_t stripLeds[8] = {0};
 
@@ -440,7 +442,7 @@ void Task_Sensors(void *pvParameters) {
                     0xFFD700  // 2048: Zlatá
                 };
 
-                if (now - last_2048_strip >= 600) {
+                if (modeChanged || (now - last_2048_strip >= 600)) {
                     last_2048_strip = now;
                     uint32_t stripLeds[8] = {0};
                     uint32_t curCol = STAGE_COLORS[colorStage];
@@ -508,7 +510,7 @@ void Task_Sensors(void *pvParameters) {
                 };
 
                 static unsigned long last_tetris_strip_update = 0;
-                if (now - last_tetris_strip_update >= 500) {
+                if (modeChanged || (now - last_tetris_strip_update >= 500)) {
                     last_tetris_strip_update = now;
                     sensorManager.setLedStrip(TETRIS_PALETTE, 9); // Velmi jemná neoslňující intenzita
                 }
@@ -543,8 +545,8 @@ void Task_Sensors(void *pvParameters) {
                 updateClassicServos(in, classicServoAngle, last_stupit_angle, lastSwitch2, smartTargetDeg, contSpeed,
                                     outputs.overrideAutonomy, outputs);
 
-                // 2. Efekt plynulé duhy na spodním LED pásku (každých 250 ms)
-                if (now - lastPrintTime >= 250) {
+                // 2. Efekt plynulé duhy na spodním LED pásku (okamžitě při změně módu, jinak každých 250 ms)
+                if (modeChanged || (now - lastPrintTime >= 250)) {
                     updateClassicRainbowStrip(ledHue);
                 }
                 break;
@@ -678,8 +680,8 @@ void Task_Sensors(void *pvParameters) {
                 updateClassicServos(in, classicServoAngle, last_stupit_angle, lastSwitch2, smartTargetDeg, contSpeed,
                                     outputs.overrideAutonomy, outputs);
 
-                // 2. Efekt plynulé duhy na spodním LED pásku (každých 250 ms)
-                if (now - lastPrintTime >= 250) {
+                // 2. Efekt plynulé duhy na spodním LED pásku (okamžitě při změně módu, jinak každých 250 ms)
+                if (modeChanged || (now - lastPrintTime >= 250)) {
                     updateClassicRainbowStrip(ledHue);
                 }
                 break;

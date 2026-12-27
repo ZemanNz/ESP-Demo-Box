@@ -194,6 +194,8 @@ void updateClassicSevenSegment(unsigned long now) {
     if (now - lastRun < 40) return;
     lastRun = now;
 
+    static int last_val = 0;
+
     sensorManager.readVL53L0X();
     sensorManager.readIRDistance();
     sensorManager.readIRObstacle();
@@ -215,12 +217,24 @@ void updateClassicSevenSegment(unsigned long now) {
 
     if(data.led_ir){
         segVal = (int)data.irDistanceCm;
+        if(segVal > 10){ segVal = 0;}
     }
     if(data.led_laser){
         segVal = data.laserDistanceMm / 10;
+        if(segVal > 125){ segVal = 0;}
     }
     if(data.led_ult){
         segVal = (int)data.ultrasonicDistanceCm;
+        if(segVal > 200){ segVal = 0;}
+    }
+
+    static int missCount = 0;
+    if (segVal <= 0 && last_val > 0 && missCount < 8) { // 8 × 40 ms ≈ 320 ms
+        missCount++;
+        segVal = last_val;
+    } else {
+        missCount = 0;
+        last_val = segVal;
     }
 
     sensorManager.set7Segment(segVal);
@@ -369,65 +383,156 @@ void Task_WiFi_Web(void *pvParameters) {
 }
 
 // ---------------------------------------------------------
-// 2A. Task: Demo Autopilot (Automatické střídání všech módů včetně her)
+// 2A. Task: Demo Autopilot (Switch 1 = ON: auto-přepínání po 60 s + hry na 2x Game Over)
 // ---------------------------------------------------------
+static volatile bool g_demoGameIsOver = false;
+static volatile bool g_demoGameRestartRequested = false;
+
 void Task_Demo_Autopilot(void *pvParameters) {
     Serial.print("Demo Autopilot bezi na uvazku (Core): ");
     Serial.println(xPortGetCoreID());
 
     int timeInMode = 0;
+    int gameOverCount = 0;
+    bool wasGameOver = false;
+    unsigned long autoRestartDeadline = 0;
     AppMode lastMode = globalState.getMode();
 
     int lastPot = 0;
     int32_t lastEnc = 0;
+    bool wasSw1On = false;
+
+    const unsigned long kNormalModeDurationMs = 60000UL;  // 60 s pro běžné módy
+    const unsigned long kGameSafetyMaxMs      = 180000UL; // 3 min bezpečnostní strop pro hry
+    const unsigned long kGameOverPauseMs      = 2000UL;   // 2 s pauza po Game Over
+    const int           kGameOversBeforeNext  = 2;        // 2x dohrání hry před přepnutím
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(50)); 
-        
+        vTaskDelay(pdMS_TO_TICKS(50));
+
         AppMode current = globalState.getMode();
         if (current == MODE_SLEEP) {
+            timeInMode = 0;
+            gameOverCount = 0;
+            wasGameOver = false;
+            autoRestartDeadline = 0;
+            g_demoGameIsOver = false;
+            g_demoGameRestartRequested = false;
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
 
         SensorData data = globalState.getSensorData();
 
-        // 1. Reset časovače při manuální změně módu
+        // SW1 == OFF -> Plně manuální režim (auto-přepínání vypnuté)
+        if (!data.switch1) {
+            if (wasSw1On) {
+                Serial.println("[DEMO AUTOPILOT] SW1 = OFF -> manualni rezim.");
+            }
+            wasSw1On = false;
+            timeInMode = 0;
+            gameOverCount = 0;
+            wasGameOver = false;
+            autoRestartDeadline = 0;
+            g_demoGameRestartRequested = false;
+            lastMode = current;
+            lastPot = data.potentiometer;
+            lastEnc = data.encoderPos;
+            continue;
+        }
+
+        if (!wasSw1On) {
+            Serial.println("[DEMO AUTOPILOT] SW1 = ON -> aktivovan demo rezim (60 s / hry na 2x Game Over).");
+            wasSw1On = true;
+            timeInMode = 0;
+            gameOverCount = 0;
+            wasGameOver = g_demoGameIsOver;
+            autoRestartDeadline = 0;
+            lastMode = current;
+            lastPot = data.potentiometer;
+            lastEnc = data.encoderPos;
+        }
+
+        // 1. Reset časovače a počítadla her při změně módu
         if (current != lastMode) {
             timeInMode = 0;
+            gameOverCount = 0;
+            wasGameOver = false;
+            autoRestartDeadline = 0;
+            g_demoGameIsOver = false;
+            g_demoGameRestartRequested = false;
             lastMode = current;
+            lastPot = data.potentiometer;
+            lastEnc = data.encoderPos;
         }
 
         // 2. Detekce uživatelské aktivity (tlačítka spodního i horního panelu, joystick, potenciometr, enkodér)
-        bool anyBtn = data.btnDown[BTN_DOWN_LEFT] || data.btnDown[BTN_DOWN_CENTER] || 
-                      data.btnDown[BTN_DOWN_RIGHT] || data.btnDown[BTN_DOWN_UP] || 
+        bool anyBtn = data.btnDown[BTN_DOWN_LEFT] || data.btnDown[BTN_DOWN_CENTER] ||
+                      data.btnDown[BTN_DOWN_RIGHT] || data.btnDown[BTN_DOWN_UP] ||
                       data.btnDown[BTN_DOWN_DOWN] || data.joyBtn || data.btnTop;
         bool joyActive = (abs((int)data.joyX - 2048) > 800) || (abs((int)data.joyY - 2048) > 800);
         bool potMoved = abs((int)data.potentiometer - lastPot) > 60;
         bool encMoved = (data.encoderPos != lastEnc);
 
+        bool isGame = (current == MODE_GAME_SNAKE || current == MODE_GAME_FLAPPY ||
+                       current == MODE_GAME_2048 || current == MODE_GAME_TETRIS);
+
         if (anyBtn || joyActive || potMoved || encMoved) {
-            // Uživatel aktivně kufr ovládá -> resetujeme časovač, aby mu autopilot nepřepnul mód pod rukama!
-            timeInMode = 0;
             lastPot = data.potentiometer;
             lastEnc = data.encoderPos;
+            if (!isGame) {
+                // V běžných módech aktivita uživatele resetuje odpočet 60 s
+                timeInMode = 0;
+            }
         } else {
             timeInMode += 50;
         }
 
-        // 3. Stanovení doby setrvání v daném módu
-        int requiredDuration = 15000; // Výchozí doba 15 s
-        if (current == MODE_WIFI_CONNECT || current == MODE_WIFI_RADAR) {
-            requiredDuration = 35000; // 35 s pro Wi-Fi obrazovky (QR kód, CSI detekce)
-        } else if (current == MODE_GAME_SNAKE || current == MODE_GAME_FLAPPY || current == MODE_GAME_2048 || current == MODE_GAME_TETRIS) {
-            requiredDuration = 25000; // 25 s pro hry
+        bool switchToNext = false;
+
+        if (isGame) {
+            if (anyBtn || joyActive || potMoved || encMoved) {
+                timeInMode += 50; // Bezpečnostní strop počítá celkový čas ve hře
+            }
+
+            bool curGameOver = g_demoGameIsOver;
+            if (curGameOver && !wasGameOver) {
+                gameOverCount++;
+                autoRestartDeadline = millis() + kGameOverPauseMs;
+                Serial.printf("[DEMO AUTOPILOT] Hra %d: Game Over %d/%d\n",
+                              (int)current, gameOverCount, kGameOversBeforeNext);
+            }
+            wasGameOver = curGameOver;
+
+            if (curGameOver && autoRestartDeadline != 0 && millis() >= autoRestartDeadline) {
+                autoRestartDeadline = 0;
+                if (gameOverCount >= kGameOversBeforeNext) {
+                    switchToNext = true;
+                } else {
+                    g_demoGameRestartRequested = true;
+                }
+            }
+
+            if ((unsigned long)timeInMode >= kGameSafetyMaxMs) {
+                Serial.printf("[DEMO AUTOPILOT] Hra %d prekrocila bezpecnostni limit 3 min -> dalsi mod.\n", (int)current);
+                switchToNext = true;
+            }
+        } else {
+            if ((unsigned long)timeInMode >= kNormalModeDurationMs) {
+                switchToNext = true;
+            }
         }
 
-        // 4. Automatické cyklické přepnutí na další mód (všech 14 módů včetně her)
-        if (timeInMode >= requiredDuration) {
+        // 3. Automatické cyklické přepnutí na další mód (všech 14 módů včetně her)
+        if (switchToNext) {
             timeInMode = 0;
+            gameOverCount = 0;
+            wasGameOver = false;
+            autoRestartDeadline = 0;
+            g_demoGameIsOver = false;
+            g_demoGameRestartRequested = false;
+
             AppMode nextMode = MODE_MAIN;
-            
             switch (current) {
                 case MODE_MAIN:          nextMode = MODE_GYRO; break;
                 case MODE_GYRO:          nextMode = MODE_DISTANCE; break;
@@ -446,7 +551,7 @@ void Task_Demo_Autopilot(void *pvParameters) {
                 default:                 nextMode = MODE_MAIN; break;
             }
 
-            Serial.printf("[DEMO AUTOPILOT] Prepinam na mod: %d (doba: %d s)\n", (int)nextMode, requiredDuration / 1000);
+            Serial.printf("[DEMO AUTOPILOT] Prepinam na mod: %d\n", (int)nextMode);
             globalState.setMode(nextMode);
             lastMode = nextMode;
         }
@@ -566,11 +671,21 @@ void Task_UART(void *pvParameters) {
                 globalState.updatePotentiometer(inPacket.potentiometer);
                 globalState.updateSwitches(inPacket.switch1, inPacket.switch2);
                 
-                // Zpětná vazba z akčních členů
-                globalState.updateSmartServo(inPacket.currentSmartServoAngle);
-                globalState.updateServo(inPacket.currentServoAngle);
-                globalState.updateMotor(inPacket.currentMotorSpeed);
-                globalState.updateContinuousServo(inPacket.currentContinuousServo);
+                // Zpětná vazba z akčních členů (triggerTx = false, aby nevznikal UART ping-pong!)
+                globalState.updateSmartServo(inPacket.currentSmartServoAngle, false);
+                globalState.updateServo(inPacket.currentServoAngle, false);
+                globalState.updateMotor(inPacket.currentMotorSpeed, false);
+                globalState.updateContinuousServo(inPacket.currentContinuousServo, false);
+
+                // Kontrola potvrzení módu: pokud spodní panel hlásí jiný mód než horní, pošleme paket znovu
+                static unsigned long lastModeResyncTime = 0;
+                AppMode expectedMode = globalState.getMode();
+                if (expectedMode != MODE_SLEEP &&
+                    inPacket.confirmedMode != (uint8_t)expectedMode &&
+                    (now - lastModeResyncTime >= 100)) {
+                    lastModeResyncTime = now;
+                    globalState.requestBottomTx();
+                }
             } else {
                 Serial.println("[UART] Chyba kontrolniho souctu! Paket zahozen.");
             }
@@ -1719,25 +1834,46 @@ void Task_Display_UI(void *pvParameters) {
                         gfx.drawCircle(newPx, newPy, 4, COLOR_RED);
                     }
 
-                    // E) LASER & ULTRA DISTANCE (jednotné měřítko do 1500 mm / 1.5 m)
-                    uint16_t laserVal = data.laserDistanceMm;
+                    // E) LASER & ULTRA DISTANCE (sjednoceno v cm, "---" mimo rozsah + missCount skluz ~320 ms)
+                    static int mainFiltLaser = 0, mainMissLaser = 0;
+                    static int mainFiltUltra = 0, mainMissUltra = 0;
+
+                    int rawLaserCm = data.laserDistanceMm / 10;
+                    if (rawLaserCm <= 0 || rawLaserCm > 125) rawLaserCm = 0;
+                    if (rawLaserCm <= 0 && mainFiltLaser > 0 && mainMissLaser < 8) {
+                        mainMissLaser++;
+                    } else {
+                        mainMissLaser = 0;
+                        mainFiltLaser = rawLaserCm;
+                    }
+                    uint16_t laserVal = (uint16_t)mainFiltLaser;
                     if (needsFullRedraw || laserVal != lastLaser) {
                         lastLaser = laserVal;
                         char bufL[16];
-                        snprintf(bufL, sizeof(bufL), "LASER: %-4d mm", (int)laserVal);
+                        if (laserVal > 0) snprintf(bufL, sizeof(bufL), "LASER: %3d cm ", (int)laserVal);
+                        else              snprintf(bufL, sizeof(bufL), "LASER: ---    ");
                         gfx.drawTextPartial(168, 44, bufL, COLOR_RED, COLOR_CARD_BG, 1);
-                        int fillW = constrain(map((int)laserVal, 0, 1500, 0, 104), 0, 104);
+                        int fillW = constrain(map((int)laserVal, 0, 150, 0, 104), 0, 104);
                         gfx.fillRect(169, 55, fillW, 4, COLOR_RED);
                         gfx.fillRect(169 + fillW, 55, 104 - fillW, 4, COLOR_BG);
                     }
 
-                    int ultraVal = (int)(data.ultrasonicDistanceCm * 10.0f); // přepočet na mm
-                    if (needsFullRedraw || abs(ultraVal - lastUltra) >= 5) {
+                    int rawUltraCm = (int)data.ultrasonicDistanceCm;
+                    if (rawUltraCm <= 0 || rawUltraCm > 200) rawUltraCm = 0;
+                    if (rawUltraCm <= 0 && mainFiltUltra > 0 && mainMissUltra < 8) {
+                        mainMissUltra++;
+                    } else {
+                        mainMissUltra = 0;
+                        mainFiltUltra = rawUltraCm;
+                    }
+                    int ultraVal = mainFiltUltra;
+                    if (needsFullRedraw || ultraVal != lastUltra) {
                         lastUltra = ultraVal;
                         char bufU[16];
-                        snprintf(bufU, sizeof(bufU), "ULTRA: %-4d mm", ultraVal);
+                        if (ultraVal > 0) snprintf(bufU, sizeof(bufU), "ULTRA: %3d cm ", ultraVal);
+                        else              snprintf(bufU, sizeof(bufU), "ULTRA: ---    ");
                         gfx.drawTextPartial(168, 64, bufU, COLOR_CYAN, COLOR_CARD_BG, 1);
-                        int fillU = constrain(map(ultraVal, 0, 1500, 0, 104), 0, 104);
+                        int fillU = constrain(map(ultraVal, 0, 150, 0, 104), 0, 104);
                         gfx.fillRect(169, 75, fillU, 4, COLOR_CYAN);
                         gfx.fillRect(169 + fillU, 75, 104 - fillU, 4, COLOR_BG);
                     }
@@ -2030,13 +2166,38 @@ void Task_Display_UI(void *pvParameters) {
                 delay = 50; // 20 fps
                 SensorData data = globalState.getSensorData();
                 
-                int irMm    = (int)(data.irDistanceCm * 10.0f);
-                int ultMm   = (int)(data.ultrasonicDistanceCm * 10.0f);
-                int laserMm = (int)data.laserDistanceMm;
+                // Převod na cm a stejné rozsahy jako na 7-segmentovce (0 = mimo rozsah -> "---")
+                int rawIrCm    = (int)data.irDistanceCm;
+                if (rawIrCm <= 0 || rawIrCm > 10) rawIrCm = 0;
 
-                static int lastIrMm    = -999;
-                static int lastUltMm   = -999;
-                static int lastLaserMm = -999;
+                int rawUltCm   = (int)data.ultrasonicDistanceCm;
+                if (rawUltCm <= 0 || rawUltCm > 200) rawUltCm = 0;
+
+                int rawLaserCm = data.laserDistanceMm / 10;
+                if (rawLaserCm <= 0 || rawLaserCm > 125) rawLaserCm = 0;
+
+                // Stejný skluz (missCount) proti problikávání na "---" jako u 7-segmentovky (~320 ms)
+                static int filtIrCm    = 0, missIr    = 0;
+                static int filtUltCm   = 0, missUlt   = 0;
+                static int filtLaserCm = 0, missLaser = 0;
+
+                auto applyMissHold = [](int rawVal, int& lastValid, int& missCnt) -> int {
+                    if (rawVal <= 0 && lastValid > 0 && missCnt < 7) { // 7 × 50 ms ≈ 350 ms
+                        missCnt++;
+                        return lastValid;
+                    }
+                    missCnt = 0;
+                    lastValid = rawVal;
+                    return rawVal;
+                };
+
+                int irCm    = applyMissHold(rawIrCm, filtIrCm, missIr);
+                int ultCm   = applyMissHold(rawUltCm, filtUltCm, missUlt);
+                int laserCm = applyMissHold(rawLaserCm, filtLaserCm, missLaser);
+
+                static int lastIrCm    = -999;
+                static int lastUltCm   = -999;
+                static int lastLaserCm = -999;
 
                 // Obsluha tlačítek pro přepínání aktivního senzoru a LED nad senzory:
                 // Tlačítko 1 Vlevo  (BTN_DOWN_LEFT)   -> IR LED (D1)
@@ -2050,11 +2211,11 @@ void Task_Display_UI(void *pvParameters) {
                     globalState.updateLeds(false, false, true); // Laser aktivní
                 }
 
-                // Měřítka pro grafy:
-                // IR senzor: max 150 mm (15 cm)
-                // ULT a Laser: max 1500 mm (1.5 m)
-                const int kIrMaxRange = 150;
-                const int kOtherMaxRange = 1500;
+                // Měřítka pro grafy (v cm):
+                // IR senzor: max 15 cm
+                // ULT a Laser: max 150 cm (1.5 m)
+                const int kIrMaxRange = 15;
+                const int kOtherMaxRange = 150;
 
                 // Historie hodnot pro 5sekundové grafy (25 vzorků po 200 ms = 5.0 s)
                 static int histIr[25]    = {0};
@@ -2072,15 +2233,15 @@ void Task_Display_UI(void *pvParameters) {
 
                 // A) STATICKÁ MASKA (Vykreslí se při přepnutí módu)
                 if (needsFullRedraw) {
-                    lastIrMm    = -999;
-                    lastUltMm   = -999;
-                    lastLaserMm = -999;
+                    lastIrCm    = -999;
+                    lastUltCm   = -999;
+                    lastLaserCm = -999;
 
                     if (!graphInitialized) {
                         for (int i = 0; i < 25; i++) {
-                            histIr[i]    = constrain(irMm, 0, kIrMaxRange);
-                            histUlt[i]   = constrain(ultMm, 0, kOtherMaxRange);
-                            histLaser[i] = constrain(laserMm, 0, kOtherMaxRange);
+                            histIr[i]    = constrain(irCm, 0, kIrMaxRange);
+                            histUlt[i]   = constrain(ultCm, 0, kOtherMaxRange);
+                            histLaser[i] = constrain(laserCm, 0, kOtherMaxRange);
                         }
                         graphInitialized = true;
                     }
@@ -2124,38 +2285,38 @@ void Task_Display_UI(void *pvParameters) {
                 }
 
                 // B) DYNAMICKÁ ČÁST - ČÍSLA A SLOUPOVÉ UKAZATELE (PROGRESS BAR)
-                if (needsFullRedraw || abs(irMm - lastIrMm) >= 2 || abs(ultMm - lastUltMm) >= 3 || abs(laserMm - lastLaserMm) >= 3) {
-                    lastIrMm    = irMm;
-                    lastUltMm   = ultMm;
-                    lastLaserMm = laserMm;
+                if (needsFullRedraw || irCm != lastIrCm || ultCm != lastUltCm || laserCm != lastLaserCm) {
+                    lastIrCm    = irCm;
+                    lastUltCm   = ultCm;
+                    lastLaserCm = laserCm;
 
-                    // Sloupec 1: IR mm
-                    String sIr = String(irMm) + " mm";
+                    // Sloupec 1: IR cm (nebo "---")
+                    String sIr = (irCm > 0) ? (String(irCm) + " cm") : "---";
                     int wIr = sIr.length() * 12;
                     gfx.fillRect(8, 42, 93, 22, cCardBg);
                     gfx.drawTextPartial(54 - wIr / 2, 44, sIr, ST77XX_WHITE, cCardBg, 2);
-                    // Mini bar pro IR (0 až 150 mm)
-                    int barIr = map(constrain(irMm, 0, kIrMaxRange), 0, kIrMaxRange, 0, 85);
+                    // Mini bar pro IR (0 až 15 cm)
+                    int barIr = map(constrain(irCm, 0, kIrMaxRange), 0, kIrMaxRange, 0, 85);
                     gfx.fillRect(12, 74, 85, 8, 0x2104);
                     gfx.fillRect(12, 74, barIr, 8, ST77XX_RED);
 
-                    // Sloupec 2: ULT mm
-                    String sUlt = String(ultMm) + " mm";
+                    // Sloupec 2: ULT cm (nebo "---")
+                    String sUlt = (ultCm > 0) ? (String(ultCm) + " cm") : "---";
                     int wUlt = sUlt.length() * 12;
                     gfx.fillRect(113, 42, 94, 22, cCardBg);
                     gfx.drawTextPartial(160 - wUlt / 2, 44, sUlt, ST77XX_WHITE, cCardBg, 2);
-                    // Mini bar pro ULT (0 až 1500 mm)
-                    int barUlt = map(constrain(ultMm, 0, kOtherMaxRange), 0, kOtherMaxRange, 0, 85);
+                    // Mini bar pro ULT (0 až 150 cm)
+                    int barUlt = map(constrain(ultCm, 0, kOtherMaxRange), 0, kOtherMaxRange, 0, 85);
                     gfx.fillRect(117, 74, 85, 8, 0x2104);
                     gfx.fillRect(117, 74, barUlt, 8, ST77XX_CYAN);
 
-                    // Sloupec 3: Laser mm
-                    String sLaser = String(laserMm) + " mm";
+                    // Sloupec 3: Laser cm (nebo "---")
+                    String sLaser = (laserCm > 0) ? (String(laserCm) + " cm") : "---";
                     int wLaser = sLaser.length() * 12;
                     gfx.fillRect(219, 42, 93, 22, cCardBg);
                     gfx.drawTextPartial(265 - wLaser / 2, 44, sLaser, ST77XX_WHITE, cCardBg, 2);
-                    // Mini bar pro Laser (0 až 1500 mm)
-                    int barLaser = map(constrain(laserMm, 0, kOtherMaxRange), 0, kOtherMaxRange, 0, 85);
+                    // Mini bar pro Laser (0 až 150 cm)
+                    int barLaser = map(constrain(laserCm, 0, kOtherMaxRange), 0, kOtherMaxRange, 0, 85);
                     gfx.fillRect(223, 74, 85, 8, 0x2104);
                     gfx.fillRect(223, 74, barLaser, 8, ST77XX_YELLOW);
                 }
@@ -2171,9 +2332,9 @@ void Task_Display_UI(void *pvParameters) {
                         histUlt[i]   = histUlt[i + 1];
                         histLaser[i] = histLaser[i + 1];
                     }
-                    histIr[24]    = constrain(irMm, 0, kIrMaxRange);
-                    histUlt[24]   = constrain(ultMm, 0, kOtherMaxRange);
-                    histLaser[24] = constrain(laserMm, 0, kOtherMaxRange);
+                    histIr[24]    = constrain(irCm, 0, kIrMaxRange);
+                    histUlt[24]   = constrain(ultCm, 0, kOtherMaxRange);
+                    histLaser[24] = constrain(laserCm, 0, kOtherMaxRange);
 
                     // Vykreslení grafů zleva doprava (0: IR, 1: ULT, 2: Laser)
                     for (int col = 0; col < 3; col++) {
@@ -2857,6 +3018,13 @@ void Task_Display_UI(void *pvParameters) {
                 if (needsFullRedraw) {
                     snake.reset();
                     snakeAudio.sync(snake.getScore(), snake.isGameOver());
+                    g_demoGameIsOver = false;
+                    g_demoGameRestartRequested = false;
+                }
+                if (g_demoGameRestartRequested) {
+                    g_demoGameRestartRequested = false;
+                    snake.reset();
+                    snakeAudio.triggerRestart(snake.getScore(), snake.isGameOver());
                 }
                 unsigned long aktualniCas = millis();
                 delay = 10;
@@ -2949,6 +3117,7 @@ void Task_Display_UI(void *pvParameters) {
                     }
                     snake.draw();
                 }
+                g_demoGameIsOver = snake.isGameOver();
                 break;
             }
             
@@ -2959,6 +3128,15 @@ void Task_Display_UI(void *pvParameters) {
                     flappy.reset();
                     flappy.setBestScore(bestScoreFlappy);
                     flappyAudio.sync(flappy.getScore(), flappy.getGameOver());
+                    g_demoGameIsOver = false;
+                    g_demoGameRestartRequested = false;
+                    flappy.draw();
+                }
+                if (g_demoGameRestartRequested) {
+                    g_demoGameRestartRequested = false;
+                    flappy.reset();
+                    flappy.setBestScore(bestScoreFlappy);
+                    flappyAudio.triggerRestart(flappy.getScore(), flappy.getGameOver());
                     flappy.draw();
                 }
                 unsigned long aktualniCasFlappy = millis();
@@ -3022,6 +3200,7 @@ void Task_Display_UI(void *pvParameters) {
                     flappy.setBestScore(bestScoreFlappy);
                     flappy.draw();
                 }
+                g_demoGameIsOver = flappy.getGameOver();
                 break;
             }
             // =======================================================
@@ -3042,7 +3221,16 @@ void Task_Display_UI(void *pvParameters) {
                     g2048.setBestScore(bestScore2048);
                     g2048.pohyb = true; // Vynutíme první vykreslení po startu hry
                     g2048Audio.sync(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
+                    g_demoGameIsOver = false;
+                    g_demoGameRestartRequested = false;
                     lastG2048Action = now2048;
+                }
+                if (g_demoGameRestartRequested) {
+                    g_demoGameRestartRequested = false;
+                    g2048.reset();
+                    g2048.setBestScore(bestScore2048);
+                    g2048Audio.triggerRestart(g2048.getScore(), g2048.getState() == G2048_GAME_OVER);
+                    g2048.pohyb = true;
                 }
 
                 bool userAction = false;
@@ -3124,6 +3312,7 @@ void Task_Display_UI(void *pvParameters) {
                 }
                 g2048Audio.update(g2048.getScore(), g2048.getState() == G2048_GAME_OVER,
                                   data.switch1, GameAudioTracker::SCORE_NONE);
+                g_demoGameIsOver = (g2048.getState() == G2048_GAME_OVER);
                 break;
             }
 
@@ -3155,6 +3344,15 @@ void Task_Display_UI(void *pvParameters) {
                     wasDownHeld = false;
                     lastUpState = false;
                     tetrisAudio.sync(tetris.getScore(), tetris.isGameOver());
+                    g_demoGameIsOver = false;
+                    g_demoGameRestartRequested = false;
+                    tetris.draw();
+                }
+                if (g_demoGameRestartRequested) {
+                    g_demoGameRestartRequested = false;
+                    tetris.reset();
+                    casPoslednihoKroku = aktualniCas;
+                    tetrisAudio.triggerRestart(tetris.getScore(), tetris.isGameOver());
                     tetris.draw();
                 }
 
@@ -3278,6 +3476,7 @@ void Task_Display_UI(void *pvParameters) {
 
                 tetrisAudio.update(tetris.getScore(), tetris.isGameOver(),
                                    data.switch1, GameAudioTracker::SCORE_TETRIS);
+                g_demoGameIsOver = tetris.isGameOver();
                 for (int i = 0; i < 5; i++) tetris_lastBtn[i] = data.btnDown[i];
                 break;
             }
@@ -3308,8 +3507,8 @@ void Task_Display_UI(void *pvParameters) {
                     // 1. Levý panel (béžovo-oranžový 0xFED7, 0..105 px)
                     gfx.fillRect(0, 0, 106, 240, 0xFED7);
 
-                    // 2. Pravý panel (čistě bílý, 106..319 px)
-                    gfx.fillRect(106, 0, 214, 240, ST77XX_WHITE);
+                    // 2. Pravý panel (ztlumená bílá proti oslnění, 106..319 px)
+                    gfx.fillRect(106, 0, 214, 240, gfx.color565(180, 180, 180));
 
                     // 3. Rámečky a svislá předělová linka
                     gfx.drawRect(0, 0, 320, 240, ST77XX_BLACK);
@@ -3323,7 +3522,7 @@ void Task_Display_UI(void *pvParameters) {
                     gfx.drawTextPartial(16, 152, "VZDALENOST:", ST77XX_BLACK, 0xFED7, 1);
 
                     // 6. QR kód vycentrovaný na pravém panelu (29x29 modulů, scale=6 -> 174x174 px)
-                    gfx.drawQRCode(126, 33, 6);
+                    gfx.drawQRCode(140, 45, 5);
                 }
 
                 // B) DYNAMICKÁ ČÁST (Individuální vzdálenost pro každé připojené zařízení)
@@ -4006,7 +4205,7 @@ void setup() {
     // Argumenty: Funkce, Název pro debug, Velikost paměti (Stack), Parametry, Priorita, Zvláštní Handle, ID Jádra
 
     xTaskCreatePinnedToCore(Task_WiFi_Web, "WiFi_Web", 8192, NULL, 1, NULL, 0); // Core 0
-    // xTaskCreatePinnedToCore(Task_Demo_Autopilot, "Demo_Autopilot", 4096, NULL, 1, NULL, 0); // Vypnuto: pouze manuální přepínání
+    xTaskCreatePinnedToCore(Task_Demo_Autopilot, "Demo_Autopilot", 4096, NULL, 1, NULL, 0); // Demo režim na Switch 1 (60 s / hry na 2x Game Over)
     
 #ifdef ENABLE_UART_ESP
     xTaskCreatePinnedToCore(Task_UART, "UART_Top", 4096, NULL, 2, NULL, 0); // Core 0 (Reálná UART komunikace se spodním panelem)

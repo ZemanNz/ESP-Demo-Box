@@ -206,6 +206,7 @@ bool setupLedStrip() {
 
 bool setupUART() {
 #ifdef ENABLE_UART_TOP
+    SerialTop.setRxBufferSize(1024);
     SerialTop.begin(115200, SERIAL_8N1, PIN_UART_TOP_RX, PIN_UART_TOP_TX);
     Serial.printf("[UART_TOP] OK – Linka na horni panel spustena (TX=%d, RX=%d, 115200 baud)\n",
                   PIN_UART_TOP_TX, PIN_UART_TOP_RX);

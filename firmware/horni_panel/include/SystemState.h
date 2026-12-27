@@ -512,37 +512,45 @@ public:
     }
 
     // Chytré servo (Dolní panel)
-    void updateSmartServo(int16_t angle) {
+    void updateSmartServo(int16_t angle, bool triggerTx = true) {
         if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
-            sensors.smartServoAngle = angle;
-            bottomNeedsTx = true;
+            if (sensors.smartServoAngle != angle) {
+                sensors.smartServoAngle = angle;
+                if (triggerTx) bottomNeedsTx = true;
+            }
             xSemaphoreGive(stateMutex);
         }
     }
 
     // Hloupé (klasické) servo (Dolní panel)
-    void updateServo(uint8_t angle) {
+    void updateServo(uint8_t angle, bool triggerTx = true) {
         if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
-            sensors.servoAngle = angle;
-            bottomNeedsTx = true;
+            if (sensors.servoAngle != angle) {
+                sensors.servoAngle = angle;
+                if (triggerTx) bottomNeedsTx = true;
+            }
             xSemaphoreGive(stateMutex);
         }
     }
 
     // DC / Krokový motor (Dolní panel)
-    void updateMotor(int16_t speed) {
+    void updateMotor(int16_t speed, bool triggerTx = true) {
         if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
-            sensors.motorSpeed = speed;
-            bottomNeedsTx = true;
+            if (sensors.motorSpeed != speed) {
+                sensors.motorSpeed = speed;
+                if (triggerTx) bottomNeedsTx = true;
+            }
             xSemaphoreGive(stateMutex);
         }
     }
 
     // Kontinuální servo (360°) (Dolní panel)
-    void updateContinuousServo(int8_t speed) {
+    void updateContinuousServo(int8_t speed, bool triggerTx = true) {
         if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
-            sensors.continuousServoSpeed = speed;
-            bottomNeedsTx = true;
+            if (sensors.continuousServoSpeed != speed) {
+                sensors.continuousServoSpeed = speed;
+                if (triggerTx) bottomNeedsTx = true;
+            }
             xSemaphoreGive(stateMutex);
         }
     }
@@ -871,6 +879,13 @@ public:
             xSemaphoreGive(stateMutex);
         }
         return reverted;
+    }
+
+    void requestBottomTx() {
+        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
+            bottomNeedsTx = true;
+            xSemaphoreGive(stateMutex);
+        }
     }
 
     void clearAllRemoteOverrides() {

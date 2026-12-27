@@ -310,6 +310,7 @@ bool initializeAllHardware() {
 
     // 7. UART Linka a 8. Spodní panel HW
     Serial.println("[SETUP] Inicializace UART linky a synchronizace se spodnim panelem...");
+    SerialESP.setRxBufferSize(1024);
     SerialESP.begin(UART_ESP_BAUD, SERIAL_8N1, UART_ESP_RX, UART_ESP_TX);
     SerialESP.flush();
 

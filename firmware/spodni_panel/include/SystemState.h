@@ -85,6 +85,7 @@ struct BottomOutputs {
 class SystemState {
 private:
     AppMode       Mode;
+    volatile uint8_t cachedMode;
     BottomInputs  inputs;
     BottomOutputs outputs;
     bool          needsTx;
@@ -100,21 +101,24 @@ public:
         needsTx = true;
         needsUiUpdate = true;
         Mode = (AppMode)outputs.currentMode;
+        cachedMode = outputs.currentMode;
         stateMutex = xSemaphoreCreateMutex();
     }
 
     AppMode getMode() {
-        AppMode copy;
-        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
+        AppMode copy = (AppMode)cachedMode;
+        if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             copy = Mode;
+            cachedMode = (uint8_t)Mode;
             xSemaphoreGive(stateMutex);
         }
         return copy;
     }
 
     void setMode(AppMode m) {
-        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
+        if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             Mode = m;
+            cachedMode = (uint8_t)m;
             outputs.currentMode = (uint8_t)m;
             needsUiUpdate = true;
             needsTx = true;
@@ -207,20 +211,25 @@ public:
     }
 
     void updateActuatorFeedback(int16_t smartAngle, uint8_t servoAngle, int8_t contSpeed, int16_t motorSpd, uint32_t ledStrip[8] = nullptr, uint8_t ledBrightness = 0) {
-        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
-            inputs.currentSmartServoAngle = smartAngle;
-            inputs.currentServoAngle = servoAngle;
-            inputs.currentContinuousServo = contSpeed;
-            inputs.currentMotorSpeed = motorSpd;
-            needsTx = true;
+        if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            if (inputs.currentSmartServoAngle != smartAngle ||
+                inputs.currentServoAngle != servoAngle ||
+                inputs.currentContinuousServo != contSpeed ||
+                inputs.currentMotorSpeed != motorSpd) {
+                inputs.currentSmartServoAngle = smartAngle;
+                inputs.currentServoAngle = servoAngle;
+                inputs.currentContinuousServo = contSpeed;
+                inputs.currentMotorSpeed = motorSpd;
+                needsTx = true;
+            }
 
             xSemaphoreGive(stateMutex);
         }
     }
 
     BottomInputs getInputs() {
-        BottomInputs copy;
-        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
+        BottomInputs copy{};
+        if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             copy = inputs;
             xSemaphoreGive(stateMutex);
         }
@@ -251,9 +260,10 @@ public:
     // VÝSTUPY (Příkazy z UARTu od horního panelu)
     // -----------------------------------------------------
     void applyTopPacket(const TopToBottomPacket& packet) {
-        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
-            if (outputs.currentMode != packet.currentMode) {
+        if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            if (outputs.currentMode != packet.currentMode || (uint8_t)Mode != packet.currentMode) {
                 Mode = (AppMode)packet.currentMode;
+                cachedMode = packet.currentMode;
                 needsUiUpdate = true;
             }
             outputs.currentMode = packet.currentMode;
@@ -278,8 +288,8 @@ public:
     }
 
     BottomOutputs getOutputs() {
-        BottomOutputs copy;
-        if (xSemaphoreTake(stateMutex, (TickType_t)10) == pdTRUE) {
+        BottomOutputs copy{};
+        if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             copy = outputs;
             xSemaphoreGive(stateMutex);
         }

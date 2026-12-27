@@ -513,11 +513,13 @@ static const uint32_t QR_CODE_DATA[29] PROGMEM = {
 
 void GraphicsManager::drawQRCode(int startX, int startY, int moduleSize) {
     int qrPixelSize = 29 * moduleSize;
-    int quietZone = 6;
+    int quietZone = 20;
     
+    uint16_t barva = tft.color565(180, 180, 180);
+
     // Bílý podklad a černý obrys
-    tft.fillRect(startX - quietZone, startY - quietZone, qrPixelSize + 2 * quietZone, qrPixelSize + 2 * quietZone, ST77XX_WHITE);
-    tft.drawRect(startX - quietZone - 1, startY - quietZone - 1, qrPixelSize + 2 * quietZone + 2, qrPixelSize + 2 * quietZone + 2, ST77XX_BLACK);
+    tft.fillRect(startX - quietZone, startY - quietZone, qrPixelSize + 2 * quietZone, qrPixelSize + 2 * quietZone, barva);
+    //tft.drawRect(startX - quietZone - 1, startY - quietZone - 1, qrPixelSize + 2 * quietZone + 2, qrPixelSize + 2 * quietZone + 2, ST77XX_BLACK);
 
     // Vykreslení černých modulů
     for (int r = 0; r < 29; r++) {

@@ -77,6 +77,9 @@ struct BottomToTopPacket {
     bool     switch1;                // true = ON (HIGH)
     bool     switch2;                // true = ON (HIGH)
 
+    // Potvrzení aktuálního módu ze spodního panelu (pro kontrolu synchronizace)
+    uint8_t  confirmedMode;          // Aktuální AppMode běžící na spodním panelu
+
     uint8_t  checksum;               // Kontrolní součet (XOR všech předchozích bajtů paketu)
     uint8_t  endByte;                // 0xFE
 };

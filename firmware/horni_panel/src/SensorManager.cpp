@@ -913,12 +913,11 @@ void SensorManager::set7Segment(int value) {
     };
     digitalWrite(PIN_SEG_LATCH, LOW);
 
-    if (value < 0) {
-        // Zhasnout všechny číslice
-        byte blank = SEG_COMMON_ANODE ? 0xFF : 0x00;
-        for (int i = 0; i < SEG_NUM_DIGITS; i++) {
-            shiftOut(PIN_SEG_DATA, PIN_SEG_CLK, MSBFIRST, blank);
-        }
+    if (value <= 0) {
+        // Zobrazit "---" při hodnotě mimo rozsah / neplatném měření
+        set7SegmentText("---");
+        globalState.update7Segment(value);
+        return;
     } else {
         long temp = value;
         for (int i = 0; i < SEG_NUM_DIGITS; i++) {
