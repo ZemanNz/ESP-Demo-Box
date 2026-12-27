@@ -288,6 +288,7 @@ void setup() {
     // TFT init (podsvícení je natvrdo na +3.3 V)
     SPI.begin(PIN_TFT_SCLK, PIN_TFT_MISO, PIN_TFT_MOSI, PIN_TFT_CS);
     tft.init(TFT_W, TFT_H);
+    tft.invertDisplay(false); // Adafruit ST7789 jinak defaultně invertuje barvy!
     tft.setRotation(1);
     tftReady = true;
 
