@@ -16,8 +16,24 @@
 
 // =============================================================================
 //  ESP-Demo-Box | HORNÍ PANEL — TEST SPOTŘEBY (větev: power-test)
-//  Ovládání: po Serialu (115200) pošlete znak '0'..'9', 'a', 'b', nebo 'n' (další)
-//            nebo krátce stiskněte horní tlačítko INFO (GPIO 47) pro další krok.
+//  Ovládání bez USB / bez notebooku:
+//    - Krátký stisk horního tlačítka INFO (GPIO 47) = další krok
+//    - Potvrzení kroku: krátké pípnutí bzučáku + indikace na LED pásku (pak vše zhasne!)
+//    - (Serial zůstává volitelně funkční i pro testování u PC: '0'..'9', 'a', 'b', 'n')
+//
+//  Kroky seřazené od nejmenší spotřeby po největší:
+//    0 = Samotné ESP32-S3 (vše OFF, Wi-Fi OFF)
+//    1 = Light Sleep (do stisku tlačítka INFO)
+//    2 = Krok 0 + aktivní čtení senzorů (VL53L0X, LSM6DS3, TCS34725, HC-SR04, DHT11)
+//    3 = Krok 2 + TFT bílá obrazovka (SPI) [podsvícení je HW natvrdo na +3.3 V]
+//    4 = Krok 3 + LCD 1602 backlight ON + text
+//    5 = Krok 4 + 3 horní LED (IR + ULT + LASER ON)
+//    6 = Krok 5 + TCS34725 LED přisvícení (PWM 160)
+//    7 = Krok 6 + bzučák (1 kHz tón)
+//    8 = Krok 7 + 7-segment "888" (všechny segmenty a..g)
+//    9 = Krok 8 + Wi-Fi AP zapnuté ("ESP-Demo-Box-Test")
+//   10 = Krok 9 + WS2812B horní pásek bílá (jas 25 - provozní)
+//   11 = Krok 9 + WS2812B horní pásek bílá (jas 255 - MAX!)
 // =============================================================================
 
 Adafruit_ST7789 tft(PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
@@ -43,6 +59,46 @@ static void write7SegByte(byte patternAll) {
     digitalWrite(PIN_SEG_LATCH, HIGH);
 }
 
+static void beepConfirm(uint16_t freq, uint16_t ms) {
+    tone(PIN_BUZZER, freq, ms);
+    delay(ms + 15);
+    noTone(PIN_BUZZER);
+    pinMode(PIN_BUZZER, OUTPUT);
+    digitalWrite(PIN_BUZZER, BUZZER_SILENT_LEVEL);
+}
+
+// Indikace čísla kroku na LED pásku (po 600 ms zhasne, aby nezkreslovala měření!)
+// Krok 0: 1 červená LED | Kroky 1..8: N modrých LED | Kroky 9..11: 8 zelených/oranžových LED (poslední 1..3 červené)
+static void indicateStepOnStrip(int step) {
+    strip.clear();
+    strip.setBrightness(20);
+    if (step == 0) {
+        strip.setPixelColor(0, 0xFF0000);
+    } else if (step <= 8) {
+        for (int i = 0; i < step; i++) {
+            strip.setPixelColor(i, 0x0088FF);
+        }
+    } else {
+        int extra = step - 8; // 1..3
+        for (int i = 0; i < WS2812B_NUM_LEDS; i++) {
+            strip.setPixelColor(i, (i < extra) ? 0xFF3300 : 0x00FF44);
+        }
+    }
+    strip.show();
+    beepConfirm(step == 0 ? 900 : (1400 + step * 90), 50);
+    delay(550);
+    strip.clear();
+    strip.show();
+}
+
+static void setStripWhite(uint8_t bright) {
+    strip.setBrightness(bright);
+    for (int i = 0; i < WS2812B_NUM_LEDS; i++) {
+        strip.setPixelColor(i, 0xFFFFFF);
+    }
+    strip.show();
+}
+
 static void allOff() {
     sensorsLoopActive = false;
 
@@ -56,6 +112,7 @@ static void allOff() {
     digitalWrite(PIN_LED_LASER, LOW);
 
     // Bzučák TICHO (HIGH)
+    noTone(PIN_BUZZER);
     ledcDetachPin(PIN_BUZZER);
     pinMode(PIN_BUZZER, OUTPUT);
     digitalWrite(PIN_BUZZER, BUZZER_SILENT_LEVEL);
@@ -89,33 +146,29 @@ static void printMenu() {
     Serial.println(F("================================================"));
     Serial.println(F("  HORNI PANEL - MERENI SPOTREBY (power-test)"));
     Serial.println(F("================================================"));
-    Serial.println(F("  0 = Samotne ESP32-S3 (vse OFF, Wi-Fi OFF)"));
-    Serial.println(F("  1 = Light Sleep (5 s nebo tlacitko INFO)"));
-    Serial.println(F("  2 = Krok 0 + Wi-Fi AP zapnute"));
-    Serial.println(F("  3 = Krok 2 + TFT bila obrazovka (SPI)"));
-    Serial.println(F("  4 = Krok 3 + LCD 1602 backlight ON + text"));
-    Serial.println(F("  5 = Krok 4 + 7-segment '888' (vsechny segmenty)"));
-    Serial.println(F("  6 = Krok 5 + 3 horni LED (IR+ULT+LASER ON)"));
-    Serial.println(F("  7 = Krok 6 + TCS34725 LED (PWM 160)"));
-    Serial.println(F("  8 = Krok 7 + WS2812B bila (jas 25 - provozni)"));
-    Serial.println(F("  9 = Krok 8 + WS2812B bila (jas 255 - MAX!)"));
-    Serial.println(F("  a = Krok 8 + aktivni cteni senzoru"));
-    Serial.println(F("  b = Krok 8 + bzucak (1 kHz)"));
-    Serial.println(F("  n / tlacitko INFO = dalsi krok"));
+    Serial.println(F("  0  = Samotne ESP32-S3 (vse OFF, Wi-Fi OFF)"));
+    Serial.println(F("  1  = Light Sleep (do stisku tlacitka INFO)"));
+    Serial.println(F("  2  = Krok 0 + aktivni cteni senzoru"));
+    Serial.println(F("  3  = Krok 2 + TFT bila obrazovka (SPI)"));
+    Serial.println(F("  4  = Krok 3 + LCD 1602 backlight ON + text"));
+    Serial.println(F("  5  = Krok 4 + 3 horni LED (IR+ULT+LASER ON)"));
+    Serial.println(F("  6  = Krok 5 + TCS34725 LED (PWM 160)"));
+    Serial.println(F("  7  = Krok 6 + bzucak (1 kHz)"));
+    Serial.println(F("  8  = Krok 7 + 7-segment '888'"));
+    Serial.println(F("  9  = Krok 8 + Wi-Fi AP zapnute"));
+    Serial.println(F("  10 = Krok 9 + WS2812B bila (jas 25 - provozni)"));
+    Serial.println(F("  11 = Krok 9 + WS2812B bila (jas 255 - MAX!)"));
+    Serial.println(F("  Tlacitko INFO = dalsi krok (potvrdi pip + LED)"));
     Serial.println(F("================================================"));
 }
 
-static void setStripWhite(uint8_t bright) {
-    strip.setBrightness(bright);
-    for (int i = 0; i < WS2812B_NUM_LEDS; i++) {
-        strip.setPixelColor(i, 0xFFFFFF);
-    }
-    strip.show();
-}
-
-static void applyStep(int step) {
+static void applyStep(int step, bool showConfirm = true) {
     currentStep = step;
     allOff();
+
+    if (showConfirm) {
+        indicateStepOnStrip(step);
+    }
 
     if (step == 0) {
         Serial.println(F("\n[KROK 0] Samotne ESP32-S3 (vse OFF, Wi-Fi OFF)"));
@@ -123,80 +176,83 @@ static void applyStep(int step) {
     }
 
     if (step == 1) {
-        Serial.println(F("\n[KROK 1] Light Sleep na 5 s (nebo tlacitko INFO)..."));
+        Serial.println(F("\n[KROK 1] Light Sleep (probudis stiskem INFO)..."));
         Serial.flush();
-        esp_sleep_enable_timer_wakeup(5ULL * 1000000ULL);
+        while (digitalRead(PIN_BTN1) == LOW) delay(20);
+        delay(100);
         gpio_wakeup_enable((gpio_num_t)PIN_BTN1, GPIO_INTR_LOW_LEVEL);
         esp_sleep_enable_gpio_wakeup();
         esp_light_sleep_start();
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-        Serial.println(F("[KROK 1] Probuzeno! Prepinam zpet na Krok 0."));
-        currentStep = 0;
+        gpio_wakeup_disable((gpio_num_t)PIN_BTN1);
+        while (digitalRead(PIN_BTN1) == LOW) delay(20);
+        delay(50);
+        Serial.println(F("[KROK 1] Probuzeno! Prechazim na Krok 2."));
+        applyStep(2, true);
         return;
     }
 
-    // Krok 2+: Wi-Fi AP
+    // Krok 2+: aktivní čtení senzorů
     if (step >= 2) {
-        WiFi.mode(WIFI_AP);
-        WiFi.softAP("ESP-Demo-Box-Test", "12345678");
+        sensorsLoopActive = true;
     }
 
-    // Krok 3+: TFT bila obrazovka
+    // Krok 3+: TFT bílá obrazovka
     if (step >= 3 && tftReady) {
         tft.fillScreen(ST77XX_WHITE);
         tft.setTextColor(ST77XX_BLACK, ST77XX_WHITE);
-        tft.setTextSize(2);
-        tft.setCursor(16, 16);
-        tft.print("POWER TEST KROK ");
-        tft.print(step);
+        tft.setTextSize(3);
+        tft.setCursor(28, 95);
+        tft.printf("KROK %d", step);
     }
 
-    // Krok 4+: LCD 1602
+    // Krok 4+: LCD 1602 backlight ON
     if (step >= 4 && lcdReady) {
         lcd.backlight();
         lcd.setCursor(0, 0);
-        lcd.print("POWER TEST OK   ");
+        lcd.print("POWER TEST HORNI");
         lcd.setCursor(0, 1);
         lcd.print("Krok: ");
         lcd.print(step);
         lcd.print("         ");
     }
 
-    // Krok 5+: 7-segment '888'
+    // Krok 5+: 3x horní LED nad senzory
     if (step >= 5) {
-        write7SegByte(0x7F); // všechny segmenty a..g (bez tečky)
-    }
-
-    // Krok 6+: 3x LED nad senzory
-    if (step >= 6) {
         digitalWrite(PIN_LED_IR, HIGH);
         digitalWrite(PIN_LED_ULT, HIGH);
         digitalWrite(PIN_LED_LASER, HIGH);
     }
 
-    // Krok 7+: TCS34725 LED
-    if (step >= 7) {
+    // Krok 6+: TCS34725 LED přisvícení
+    if (step >= 6) {
         ledcWrite(LEDC_CHAN_TCS_LED, TCS_LED_MAX_BRIGHT);
     }
 
-    // Krok 8: WS2812B provozni jas 25
-    if (step == 8 || step == 10 || step == 11) {
+    // Krok 7+: bzučák (1 kHz)
+    if (step >= 7) {
+        tone(PIN_BUZZER, 1000);
+    }
+
+    // Krok 8+: 7-segment '888'
+    if (step >= 8) {
+        write7SegByte(0x7F);
+    }
+
+    // Krok 9+: Wi-Fi AP zapnuté
+    if (step >= 9) {
+        WiFi.mode(WIFI_AP);
+        WiFi.softAP("ESP-Demo-Box-Test", "12345678");
+    }
+
+    // Krok 10: WS2812B bílá jas 25 (provozní)
+    if (step == 10) {
         setStripWhite(25);
     }
 
-    // Krok 9: WS2812B MAX jas 255
-    if (step == 9) {
-        setStripWhite(255);
-    }
-
-    // Krok 10 ('a'): aktivni cteni senzoru
-    if (step == 10) {
-        sensorsLoopActive = true;
-    }
-
-    // Krok 11 ('b'): bzucak
+    // Krok 11: WS2812B bílá jas 255 (MAX)
     if (step == 11) {
-        tone(PIN_BUZZER, 1000);
+        setStripWhite(255);
     }
 
     Serial.printf("\n[KROK %d] Aktivni. Zapis proud na multimetru!\n", step);
@@ -204,7 +260,7 @@ static void applyStep(int step) {
 
 void setup() {
     Serial.begin(SERIAL_BAUD);
-    delay(800);
+    delay(500);
 
     pinMode(PIN_BTN1, INPUT_PULLUP);
     pinMode(PIN_LED_IR, OUTPUT);
@@ -229,7 +285,7 @@ void setup() {
     builtinLed.clear();
     builtinLed.show();
 
-    // TFT init (podsviceni je natvrdo na 3.3 V)
+    // TFT init (podsvícení je natvrdo na +3.3 V)
     SPI.begin(PIN_TFT_SCLK, PIN_TFT_MISO, PIN_TFT_MOSI, PIN_TFT_CS);
     tft.init(TFT_W, TFT_H);
     tft.setRotation(1);
@@ -264,7 +320,7 @@ void setup() {
     dht.begin();
 
     printMenu();
-    applyStep(0);
+    applyStep(0, true);
 }
 
 void loop() {
@@ -276,17 +332,18 @@ void loop() {
         delay(30);
         if (digitalRead(PIN_BTN1) == LOW) {
             int next = (currentStep + 1) % 12;
-            applyStep(next);
+            applyStep(next, true);
+            while (digitalRead(PIN_BTN1) == LOW) delay(10);
         }
     }
     lastBtn = btn;
 
     if (Serial.available()) {
         char c = (char)Serial.read();
-        if (c >= '0' && c <= '9') applyStep(c - '0');
-        else if (c == 'a' || c == 'A') applyStep(10);
-        else if (c == 'b' || c == 'B') applyStep(11);
-        else if (c == 'n' || c == 'N') applyStep((currentStep + 1) % 12);
+        if (c >= '0' && c <= '9') applyStep(c - '0', true);
+        else if (c == 'a' || c == 'A') applyStep(10, true);
+        else if (c == 'b' || c == 'B') applyStep(11, true);
+        else if (c == 'n' || c == 'N') applyStep((currentStep + 1) % 12, true);
         else if (c == 'm' || c == 'M' || c == '?') printMenu();
     }
 
