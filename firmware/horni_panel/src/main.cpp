@@ -3813,10 +3813,10 @@ void Task_Display_UI(void *pvParameters) {
                             #endif
                         }
                         gfx.fillRect(141, 1, 178, 118, 0xFCD3); // Lososová/růžovo-červená
-                        gfx.drawTextPartial(175, 42, "!  !  !", 0xF800, 0xFCD3, 4); // Velké červené vykřičníky
+                        gfx.drawTextPartial(172, 42, "! ! !", 0xF800, 0xFCD3, 4); // Velké červené vykřičníky (vycentrované)
                     } else { // KLID / OK
                         gfx.fillRect(141, 1, 178, 118, 0xCE79); // Světle zelená
-                        gfx.drawTextPartial(180, 50, "[ KLID ]", 0x03E0, 0xCE79, 3);
+                        gfx.drawTextPartial(159, 50, "[ KLID ]", 0x03E0, 0xCE79, 3); // Vycentrované uvnitř pravého boxu
                     }
                     gfx.drawLine(140, 0, 140, 120, ST77XX_BLACK);
                     gfx.drawLine(0, 120, 319, 120, ST77XX_BLACK);
