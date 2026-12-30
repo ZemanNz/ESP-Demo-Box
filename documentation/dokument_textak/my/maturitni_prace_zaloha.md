@@ -60,9 +60,9 @@ Pro splnění hlavního cíle jsem si stanovil následující dílčí cíle:
 
 ## 1 Úvod
 
-Mikrokontroléry, senzory a ovládací prvky dnes tvoří základ většiny moderních elektronických zařízení – od elektrického zubního kartáčku přes mikrovlnnou troubu až po autonomní auta. Aby však tyto součástky spolehlivě plnily svůj účel, je nutné nejen správně navrhnout hardwarové osazení či elektrické zapojení, ale také způsob získávání dat a práce s nimi.  
-Téma návrhu a sestrojení výukového a prezentačního kufříku s čipy ESP32 jsem si pro svou maturitní práci zvolil kvůli dlouhodobému zájmu o mikrokontroléry, elektroniku a software. Předlohou mé maturitní práce je bakalářská práce z Vysokého učení technického v Brně (VUT) \[1\]. Vytvořený demokit zde sloužil jako prezentační projekt používaný na dnech otevřených dveří.  
-Na základě této předlohy vznikl nápad vytvořit pro robotický kroužek a školu vlastní, technologicky pokročilejší a interaktivnější kufřík, který bude lehce přenositelný. Své využití najde na dnech otevřených dveří či na veletrzích středních škol. Kufřík nemá sloužit pouze na prezentaci, ale také jako ukázka využití různých periferií, jejichž zapojení a kód jsou zdokumentovány. Vedlejším cílem je prohloubit mé znalosti v oblasti elektrotechniky a robotiky.
+Téma návrhu a stavby výukového a prezentačního kufříku s mikrokontroléry ESP32 jsem si pro svou maturitní práci zvolil kvůli dlouhodobému zájmu o elektroniku a programování. Inspirací mi byla bakalářská práce z Vysokého učení technického v Brně (VUT) \[1\], ve které vznikl prezentační demokit postavený na starších deskách Arduino.  
+Na základě této předlohy vznikl nápad vytvořit pro školu a robotický kroužek vlastní, modernější a interaktivnější kufřík, který bude lehce přenosný. Zařízení najde využití na dnech otevřených dveří i na veletrzích středních škol a zároveň poslouží jako ukázka různých periferií, jejichž zapojení a kód jsou zdokumentovány pro další studenty.  
+Celý projekt je rozdělen do několika na sebe navazujících kroků. Nejprve je potřeba vybrat a nakoupit vhodné komponenty a rozvrhnout piny, poté vymodelovat a vytisknout držáky, navrhnout a zapojit elektroniku a nakonec naprogramovat samostatné ukázky i výsledný firmware kufříku. Vedlejším cílem je prohloubit si znalosti v oblasti elektrotechniky a robotiky.
 
 ## 2 Výběr komponent
 
@@ -282,12 +282,12 @@ Struktura programu je složena z následujících souborů:
 * *HardwareSetup (.h / .cpp)*: stará se o startovní inicializaci celého panelu. Podle hodnot z *config.h* spustí displej, sběrnice I2C, SPI i UART, otestuje přítomnost všech připojených senzorů a výsledek přehledně vypíše na obrazovku.  
 * *SensorManager (.h / .cpp)*: hardwarová vrstva pro samotné čtení čidel a ovládání výstupů. Zajišťuje komunikaci s fyzickými senzory (gyroskop, laser, ultrazvuk, DHT11, barevný senzor) i ovládání LED pásků, bzučáku, menších displejů a servomotorů. Získané hodnoty předává dál do třídy SystemState.  
 * *SystemState (.h)*: centrální datové úložiště v paměti RAM, které drží aktuální stav celého kufříku (naměřená data ze senzorů, stavy tlačítek nebo zvolený režim). Ostatní části programu tak nikdy nemusí sahat přímo na fyzické piny, ale čtou si pouze připravená data z této třídy.  
-* *GraphicsManager (.h / .cpp)*: grafická vrstva horního panelu. Odebírá aktuální hodnoty ze SystemState a zajišťuje vykreslování menu, senzorových obrazovek, grafů i her na TFT displej pomocí techniky Double Buffering.  
+* *GraphicsManager (.h / .cpp)*: grafická vrstva horního panelu. Odebírá aktuální hodnoty ze SystemState a zajišťuje vykreslování menu, senzorových obrazovek, grafů i her na TFT displej.  
 * *UartProtocol.h*: sdílený hlavičkový soubor společný pro horní i spodní panel. Definuje strukturu binárních paketů pro přenos dat ze SystemState mezi oběma deskami (podrobně popsáno v kapitole 5.4).
 
 ### 5.3 Vícevláknové zpracování ve FreeRTOS
 
-Na rozdíl od jednoduchých programů pro Arduino, kde všechny příkazy běží postupně za sebou v jediné smyčce loop, mají oba použité čipy ESP32 dvě samostatná procesorová jádra (Core 0 a Core 1\) a běží na nich operační systém reálného času FreeRTOS \[19\]. Díky tomu jsem mohl hlavní činnosti rozdělit do paralelních úloh (tasků) pevně přiřazených konkrétním jádrům, jak přehledně ukazuje Tabulka 5-1. Na horním panelu obsluhuje jádro Core 0 síťovou komunikaci webového serveru a sériovou linku UART se spodním panelem, zatímco jádro Core 1 má vyhrazený výkon pro plynulé vykreslování na TFT displeji a přesné vzorkování senzorů. Stejným způsobem je rozdělen i spodní panel, kde Core 0 vyřizuje komunikaci po UARTu a Core 1 čte vstupy a řídí servomotory.
+Na rozdíl od jednoduchých programů pro Arduino, kde všechny příkazy běží postupně za sebou v jediné smyčce loop, mají oba použité čipy ESP32 dvě samostatná procesorová jádra (Core 0 a Core 1\) a běží na nich operační systém reálného času FreeRTOS \[19\]. Díky tomu jsem mohl hlavní činnosti rozdělit do paralelních úloh (tasků) pevně přiřazených konkrétním jádrům, jak přehledně ukazuje Tabulka 5-1. Na horním panelu obsluhuje jádro Core 0 síťovou komunikaci webového serveru a sériovou linku UART se spodním panelem, zatímco jádro Core 1 má vyhrazený výkon pro plynulé vykreslování na TFT displeji a čtení senzorů. Stejným způsobem je rozdělen i spodní panel, kde Core 0 vyřizuje komunikaci po UARTu a Core 1 čte vstupy a řídí servomotory.
 
 **Tabulka 5-1: Rozdělení úloh FreeRTOS na procesorová jádra obou panelů**
 
@@ -304,38 +304,39 @@ Protože ke sdílené paměti ve třídě SystemState přistupují současně ú
 
 ### 5.4 Binární UART protokol a synchronizace panelů
 
-Pro propojení obou desek přes ohyb kufru jsem zvolil hardwarovou sériovou linku UART s přenosovou rychlostí 115 200 bps (piny GPIO 17 a GPIO 18 horního panelu zapojené křížem na GPIO 16 a GPIO 17 spodního panelu). Oba panely si vyměňují přímo binární C++ struktury definované ve sdíleném hlavičkovém souboru *UartProtocol.h*. Paket posílaný na dolní panel (TopToBottomPacket) má pevnou délku 78 bajtů a obsahuje aktuální režim, cílové hodnoty pro serva, barvy spodního LED pásku a text pro OLED displej. Opačný paket směřující na horní panel (BottomToTopPacket) má 63 bajtů a přenáší stavy všech tlačítek, joysticku, potenciometru, enkodéru, přepínačů i zpětnou vazbu z chytrého serva LX-16A.  
+Pro propojení obou desek přes ohyb kufru jsem zvolil hardwarovou sériovou linku UART se standardní přenosovou rychlostí 115 200 bps (piny GPIO 17 a GPIO 18 horního panelu zapojené křížem na GPIO 16 a GPIO 17 spodního panelu). Oba panely si vyměňují přímo binární C++ struktury definované ve sdíleném hlavičkovém souboru *UartProtocol.h*. Paket posílaný na dolní panel (TopToBottomPacket) má pevnou délku 78 bajtů a obsahuje aktuální režim, cílové hodnoty pro serva, barvy spodního LED pásku a text pro OLED displej. Opačný paket směřující na horní panel (BottomToTopPacket) má 63 bajtů a přenáší stavy všech tlačítek, joysticku, potenciometru, enkodéru, přepínačů i zpětnou vazbu z chytrého serva LX-16A.  
 Při přímém binárním přenosu struktur mezi dvěma 32bitovými procesory je nutné vyřešit zarovnání paměti. Kompilátor totiž běžně vkládá mezi proměnné různých velikostí neviditelné výplňové bajty (padding), což by zvětšilo velikost paketu a mohlo způsobit posun dat u příjemce. Proto jsou obě komunikační struktury zabaleny metodou #pragma pack(push, 1), která vynutí těsné uložení bajtů za sebou bez jakýchkoli mezer. Aby bylo možné odhalit případné poškození zprávy elektromagnetickým rušením, začíná každý rámec pevným startovním bajtem (0xAA a 0x55), končí bajtem 0xFE a obsahuje jednobajtový kontrolní součet vypočítaný bitovou operací XOR ze všech předchozích bajtů. Tento kontrolní součet se spočítá i na přijímacím panelu, a pokud je výsledek rozdílný, paket se zahodí.  
 Samotné časování přenosu řeší hybridní strategie, která spojuje okamžitou odezvu se spolehlivostí. Jakmile uživatel stiskne tlačítko nebo změní režim, úloha Task\_UART odešle nový paket okamžitě do 10 ms. Pokud se nic nemění, odešle se každých 200 ms pravidelný udržovací paket, který při případné ztrátě předchozí zprávy automaticky opraví stav druhého panelu.  
-Spolehlivý start celého kufru pak zajišťuje úvodní synchronizace (Handshake), kdy rychleji nabootovaný spodní panel vyčkává a hlásí stav BOOT:READY (případně kód chyby hardwaru), dokud horní panel nedokončí vlastní startovní testy a nepošle povel BOOT:START.
+Spolehlivý start celého kufru pak zajišťuje úvodní synchronizace (Handshake), kdy rychleji nabootovaný spodní panel čeká a hlásí stav BOOT:READY (případně kód chyby hardwaru), dokud horní panel nedokončí vlastní inicializaci a nepošle povel BOOT:START.
 
-## 6 Provozní režimy, vlastní hry a webové rozhraní
+## 6 Provozní režimy a webové rozhraní
 
-Předloha z VUT \[1\] měla pouze jeden režim, což by u mé verze s větším počtem senzorů a vyšším výkonem čipů ESP32 bylo nepřehledné a nevyužilo by to jejich možnosti. Z toho důvodu jsem rozdělil program na 15 provozních režimů (módů). Mezi jednotlivými režimy lze plynule přepínat rotačním enkodérem (jako mezi kanály u rádia) nebo na dálku z mobilního telefonu. Pro orientaci v ovládání kufříku je na horním panelu umístěno INFO tlačítko, kterým se uživatel dostane do nápovědy zobrazené na TFT displeji. Při přepnutí režimu mění kufřík chování jako celek. Podle zvoleného módu se automaticky přizpůsobuje obsah horního TFT i ostatních displejů, barvy LED pásků a možnosti ovládání. Kompletní přehled všech implementovaných režimů uvádí Tabulka 6-1.
+Předloha z VUT \[1\] měla pouze jeden režim, což by u mé verze s větším počtem senzorů a vyšším výkonem čipů ESP32 bylo nepřehledné a nevyužilo by to jejich možnosti. Z toho důvodu jsem rozdělil program na 15 provozních režimů (módů). Mezi jednotlivými režimy lze plynule přepínat rotačním enkodérem (jako mezi kanály u rádia) nebo na dálku z mobilního telefonu.   
+Pro prezentační účely na dnech otevřených dveří nebo veletrzích lze přepínačem SW1 spustit automatické přepínání módů. Běžné módy se v něm samy přepínají každých 60 sekund a u her se aktivuje autopilot, který přejde na další režim po dvou ukončeních hry. Pro orientaci v ovládání kufříku je na horním panelu umístěno INFO tlačítko, kterým se uživatel dostane do nápovědy zobrazené na TFT displeji. Při přepnutí režimu mění kufřík chování jako celek. Podle zvoleného módu se automaticky přizpůsobuje obsah horního TFT i ostatních displejů, barvy LED pásků a možnosti ovládání. Kompletní přehled všech implementovaných režimů uvádí Tabulka 6-1.
 
 **Tabulka 6-1: Přehled všech provozních režimů kufříku ESP-Demo-Box**
 
 | Režim (mód) | Stručný popis funkce |
 | :---- | :---- |
-| Hlavní mód | Přehledový telemetrický panel všech čidel s přímým ovládáním prvků. |
-| Gyroskop | Zobrazení úhlů náklonu X, Y, Z, 3D šipek a detekce otřesu kufru. |
-| Měření vzdálenosti | Živý porovnávací graf tří senzorů vzdálenosti s výběrem na 7segmentu. |
-| Barevný senzor | Čtení RGB složek na barevném kruhu a přebarvování LED pásku. |
-| Světelný mód | Porovnání směru a intenzity okolního světla s vizualizací oblouku. |
-| Sledování čáry | Ukázka rozlišení bílého a černého povrchu podle odrazu světla. |
-| Ovládání serv | Grafická simulace robotického ramene ovládaného potenciometrem a joystickem. |
-| Snake | Klasická hra Had na mřížce 26×20 s rekordem a autopilotem. |
-| Flappy Bird | Arkádová hra s průletem mezi překážkami, rekordem a autopilotem. |
-| 2048 | Logická hra na poli 4×4 se slučováním čísel a autopilotem. |
-| Tetris | Padající dílky (7 tvarů), rychlý dopad, rekord a autopilot. |
-| Wi-Fi připojení (QR a RSSI) | Zobrazení QR kódu pro připojení k webu a orientační odhad vzdálenosti mobilů z RSSI. |
-| Wi-Fi radar (CSI) | Bezkontaktní detekce pohybu z narušení Wi-Fi signálu s 60s grafem. |
-| Dokumentace | Vestavěný prohlížeč fotek a stručných textů z vývoje kufříku. |
-| Úsporný režim (Light Sleep) | Úsporný režim se zhasnutím periferií a rychlým probuzením z více zdrojů. |
+| Hlavní mód | Přehled hodnot ze všech senzorů a ovládání prvků. |
+| Gyroskop | Úhly náklonu kufru (X, Y, Z), 3D šipky a detekce otřesu. |
+| Měření vzdálenosti | Porovnání tří senzorů vzdálenosti v grafu. |
+| Barevný senzor | Zobrazení snímané barvy a změna barvy LED pásku. |
+| Světelný mód | Určení směru a intenzity světla ze dvou fotorezistorů. |
+| Sledování čáry | Rozlišení bílého a černého povrchu. |
+| Ovládání serv | Ukázka ramene ovládaného potenciometrem a joystickem. |
+| Snake | Klasická hra Had. |
+| Flappy Bird | Klasická hra Flappy Bird. |
+| 2048 | Klasická hra 2048. |
+| Tetris | Klasická hra Tetris. |
+| Wi-Fi připojení (QR a RSSI) | QR kód pro připojení a odhad vzdálenosti mobilu. |
+| Wi-Fi radar (CSI) | Detekce pohybu z rušení Wi-Fi signálu. |
+| Dokumentace | Fotky a krátké texty z vývoje kufříku. |
+| Úsporný režim (Light Sleep) | Uspání obou panelů s možností probuzení. |
 
 ### 6.1 Vybrané demonstrační a technické režimy
 
-Obdobně jako u vybraných součástek v kapitole 2.3 popisuji v této části podrobněji šest režimů, které považuji z hlediska programování a prezentace za nejzajímavější. Zbývající demonstrační režimy jsou pro stručnost shrnuty v Tabulce 6-1.
+Podobně jako u vybraných součástek v kapitole 2.3 popisuji v této části podrobněji šest režimů, které považuji z hlediska programování a prezentace za nejzajímavější. Zbývající demonstrační režimy jsou pro stručnost shrnuty v Tabulce 6-1.
 
 #### 6.1.1 Hlavní mód
 
@@ -351,40 +352,40 @@ Aby se čísla ani šipky zbytečně nechvěly drobným šumem senzoru, překres
 ![][image13]  
 *Obrázek 6-2: Gyroskop (vlevo návrh, vpravo foto)*
 
-#### 6.1.3 Barevný mód
+#### 6.1.3 Mód Barevný senzor
 
-Barevný režim prezentuje možnosti RGB senzoru TCS34725 s bílou přisvětlovací LED. Levá část TFT displeje vypisuje naměřené osmibitové složky červené, zelené a modré barvy v rozsahu 0 až 255. V pravé horní části je trvale vykreslen barevný kruh (Color Wheel), po jehož obvodu se pohybuje černá šipka ukazující přesný barevný odstín. Její úhel program dopočítává z poměru složek R, G a B převodem na barevný model HSV. Spodní pravou plochu displeje vyplňuje velký barevný vzorek snímaného povrchu.  
+Barevný režim prezentuje možnosti RGB senzoru TCS34725 s bílou přisvětlovací LED. Levá část TFT displeje vypisuje naměřené osmibitové složky červené, zelené a modré barvy v rozsahu 0 až 255. V pravé horní části je trvale vykreslen barevný kruh (Color Wheel), po jehož obvodu se pohybuje černá šipka ukazující přesný barevný odstín. Její úhel program dopočítává z poměru složek R, G a B převodem na barevný formát HSV. Spodní pravou plochu displeje vyplňuje velký barevný vzorek snímaného povrchu.  
 Pro návštěvníky je režim atraktivní především okamžitou fyzickou odezvou: stejnou barvou, jakou senzor vyhodnotí na přiloženém předmětu, firmware v reálném čase přebarví celý horní LED pásek. Stejně jako u předešlých módů je zde uplatněný filtr, aby při malé změně obrazovka i pásek neproblikávaly.  
 ![][image14]  
 *Obrázek 6-3: Barevný mód (vlevo návrh, vpravo foto)*
 
-#### 6.1.4 Světelný mód s fotorezistory
+#### 6.1.4 Světelný mód
 
-Světelný mód porovnává hodnoty ze dvou analogových fotorezistorů umístěných na levé a pravé straně horního panelu a vyhodnocuje z nich směr i intenzitu okolního světla. Na displeji je zobrazen oblouk se symbolem slunce, které se při posvícení plynule přesouvá na příslušnou stranu a mění barevný odstín podle jasu. Během testování se ukázal praktický problém, že rozsvícený LED pásek a přisvětlovací dioda barevného senzoru vrhají světlo přímo na sousední fotorezistory a zkreslují měření. Při vstupu do světelného módu proto firmware tyto světelné zdroje automaticky zhasíná. V praxi se stejný princip porovnávání dvojice světelných čidel využívá například u solárních trackerů pro natáčení fotovoltaických panelů za sluncem nebo v automatizaci budov pro řízení venkovních žaluzií.  
+Světelný mód porovnává hodnoty ze dvou analogových fotorezistorů umístěných na levé a pravé straně horního panelu a vyhodnocuje z nich směr i intenzitu okolního světla. Na displeji je zobrazen oblouk se symbolem slunce, které se při posvícení plynule přesouvá na příslušnou stranu a mění barevný odstín podle jasu. Během testování se ukázal praktický problém, že rozsvícený LED pásek a přisvětlovací dioda barevného senzoru zkreslují měření. Při vstupu do světelného módu proto firmware tyto světelné zdroje zhasíná. V praxi se stejný princip porovnávání dvojice světelných čidel využívá například u solárních trackerů pro natáčení fotovoltaických panelů za sluncem nebo v automatizaci budov pro řízení venkovních žaluzií.  
 ![][image15]![][image16]
 
 *Obrázek 6-4: Světelný mód (vlevo návrh, vpravo foto)*
 
 #### 6.1.5 Mód Wi-Fi radar (CSI)
 
-Nejsložitějším režimem v kufříku je bezpochyby Wi-Fi radar, který dokáže detekovat pohyb bez jakéhokoli připojeného pohybového senzoru. Vystačí si pouze se zabudovaným Wi-Fi modulem a anténou čipu ESP32-S3 pracující v pásmu 2,4 GHz. Tuto poměrně novou oblast bezkontaktního snímání jsem poprvé zahlédl na sociálních sítích v ukázkách, kde výzkumníci pomocí Wi-Fi signálu a neuronových sítí dokážou rozpoznat dokonce polohu celého člověka v místnosti \[20\], a chtěl jsem si její zjednodušený princip sám vyzkoušet. Wi-Fi komunikace funguje pomocí elektromagnetických vln s vlnovou délkou přibližně 12,4 cm, které se šíří prostorem a odrážejí se od stěn i předmětů. Protože lidské tělo tvoří přibližně ze 60 až 70 % voda a pásmo 2,4 GHz leží těsně u frekvence mikrovlnek (2,45 GHz), molekuly vody v těle tyto vlny silně pohlcují, tlumí a odrážejí. Jakmile se v místnosti mezi kufříkem a telefonem pohne osoba, ovlivní to signál a radar odchylku zachytí.  
+Nejsložitějším režimem v kufříku je bezpochyby Wi-Fi radar, který dokáže detekovat pohyb bez jakéhokoli připojeného pohybového senzoru. Vystačí si pouze se zabudovaným Wi-Fi modulem a anténou čipu ESP32-S3 pracující v pásmu 2,4 GHz. Tuto poměrně novou funkci jsem poprvé zahlédl na sociálních sítích v ukázkách, kde odborníci pomocí Wi-Fi signálu a neuronových sítí dokážou rozpoznat dokonce polohu celého člověka v místnosti \[20\], a chtěl jsem si její zjednodušený princip sám vyzkoušet. Wi-Fi komunikace funguje pomocí elektromagnetických vln s vlnovou délkou přibližně 12,4 cm, které se šíří prostorem a odrážejí se od stěn i předmětů. Protože lidské tělo tvoří přibližně ze 60 až 70 % voda a pásmo 2,4 GHz leží těsně u frekvence mikrovlnek (2,45 GHz), molekuly vody v těle tyto vlny silně pohlcují, tlumí a odrážejí. Jakmile se v místnosti mezi kufříkem a telefonem pohne osoba, ovlivní to signál a radar odchylku zachytí.  
 Po spuštění (případně kdykoli stiskem tlačítka joysticku) proběhne pětisekundová kalibrace klidového pozadí. V pravé horní části displeje se následně barevně indikuje stav klidu nebo poplach při detekci pohybu doprovázený zvukovým upozorněním bzučáku, zatímco spodní polovina obrazovky vykresluje průběžný 60sekundový graf s vyznačeným prahem detekce.  
 ![][image17]  
 *Obrázek 6-5: Wi-Fi radar (vlevo návrh, vpravo foto)*
 
-#### 6.1.6 Úsporný režim Light Sleep
+#### 6.1.6 Mód Light Sleep
 
-Na čipech ESP32 mě zaujala možnost uspání (Light Sleep) \[21\], při které výrazně klesne spotřeba procesoru (až k hodnotám kolem 1 mA) a čip se dokáže sám probudit podle předem nastavených podmínek, přičemž obsah paměti RAM zůstane zachován. Ke vstupu do tohoto módu slouží tlačítko INFO, které je nutné podržet po dobu jedné sekundy. Při uspání zhasnou všechny displeje, LED diody i LED pásky, přestanou se číst data ze senzorů a zastaví se řízení serv. Do režimu Light Sleep musí vstoupit oba mikrokontroléry současně a je nutné zajistit, aby jeden druhý nechtěně ihned neprobudil (během spánku se proto zakáže pravidelné vysílání po UARTu). Jako podmínky probuzení jsem zvolil otřes kufříku (detekovaný přes pin INT1 na gyroskopu), otočení rotačního enkodéru, přepnutí spínače nebo stisk jakéhokoli tlačítka. Pokud se probudí dříve horní panel (například otřesem), pošle přes UART zprávu dolnímu panelu, aby se také probudil. Po probuzení se okamžitě obnoví funkce všech periferií podle toho, v jakém módu se kufřík nachází.
+Na čipech ESP32 mě zaujala možnost uspání (Light Sleep) \[21\], při které výrazně klesne spotřeba procesoru (až k hodnotám kolem 1 mA) a čip se dokáže sám probudit podle předem nastavených podmínek, přičemž obsah paměti RAM zůstane zachován. Ke vstupu do tohoto módu slouží tlačítko INFO, které je nutné podržet po dobu jedné sekundy. Při uspání zhasnou displeje, LED diody i LED pásky, přestanou se číst data ze senzorů a zastaví se řízení serv. Při reálném měření spotřeby (viz Příloha C) klesl odběr spodního panelu ze 49 mA na 11,5 mA. U horního panelu klesl odběr z 200 mA na 137 mA, protože podsvícení 2,8" TFT displeje je hardwarově zapojeno trvale na větev 3,3 V a zůstává i během spánku napájené. Do režimu Light Sleep musí vstoupit oba mikrokontroléry současně a je nutné zajistit, aby jeden druhý nechtěně ihned neprobudil (během spánku se proto zakáže pravidelné vysílání po UARTu). Jako podmínky probuzení jsem zvolil otřes kufříku (detekovaný přes pin INT1 na gyroskopu), otočení rotačního enkodéru, přepnutí spínače nebo stisk jakéhokoli tlačítka. Pokud se probudí dříve horní panel (například otřesem), pošle přes UART zprávu dolnímu panelu, aby se také probudil. Po probuzení se okamžitě obnoví funkce všech periferií podle toho, v jakém módu se kufřík nachází.
 
 ### 6.2 Hry
 
-Aby kufřík nabídl i něco více než pouhé využití periferií, rozhodl jsem se naprogramovat čtveřici jednoduchých her, které byly běžné na tlačítkových telefonech. Konkrétně jde o hry Snake, Flappy Bird, 2048 a Tetris. Jako hlavní obrazovka slouží TFT displej, na doplňkových displejích se vykresluje aktuální a rekordní skóre, grafiku doplňují LED pásky a bzučák přidává audio složku. Body se počítají podle klasických pravidel a nejlepší výsledek se trvale ukládá do Flash paměti. Některé z těchto her jsem viděl v maturitní práci z předchozího ročníku. Původně jsem si myslel, že kód těchto her bude složitý a těžký na naprogramování, ale již u první hry se ukázala jednoduchost a elegance řešení (jednodušší hry jako Snake a Flappy Bird se vejdou pod 200 řádků kódu v C++). Abych při ladění pravidel a kolizí nemusel po každé drobné změně nahrávat kód do mikrokontroléru, napsal jsem a odladil všechny funkce nejprve pomocí grafické knihovny na notebooku a až funkční logiku jsem přenesl do složky src/hry/ na ESP32-S3.  
+Aby kufřík nabídl i něco více než pouhé využití periferií, rozhodl jsem se naprogramovat čtveřici jednoduchých her, které byly běžné na tlačítkových telefonech. Konkrétně jde o hry Snake, Flappy Bird, 2048 a Tetris. Jako hlavní obrazovka slouží TFT displej, na doplňkových displejích se vykresluje aktuální a rekordní skóre, grafiku doplňují LED pásky a bzučák přidává audio složku. Body se počítají podle klasických pravidel a nejlepší výsledek se trvale ukládá do Flash paměti. Některé z těchto her jsem viděl v maturitní práci z předchozího ročníku. Původně jsem si myslel, že kód těchto her bude složitý a těžký na naprogramování, ale již u první hry se ukázala jednoduchost a elegance řešení (jednodušší hry jako Snake a Flappy Bird se vejdou pod 200 řádků kódu v C++). Abych při ladění pravidel a kolizí nemusel po každé drobné změně nahrávat kód do mikrokontroléru, napsal jsem a odladil všechny funkce nejprve na notebooku a až funkční logiku jsem přenesl do složky src/hry/ na ESP32-S3.  
 Aby displej nezůstával nehybný, když zrovna nikdo nehraje, doplnil jsem ke všem hrám režim Autopilot aktivovaný páčkovým přepínačem SW1. Je to jednoduchý algoritmus spuštěný funkcí autoStep(): u Flappy Bird hlídá polohu ptáčka vůči středu nejbližší mezery, ve hře Snake hledá bezpečný směr k potravě bez nárazu do vlastního těla a ve hrách 2048 a Tetris dopředu simuluje možné tahy či rotace a vybírá bodově nejvýhodnější variantu.
 
 ![][image18]![][image19]  
 *Obrázek 6-6: Hry (vlevo Snake, vpravo Tetris)*
 
-Na závěr projektu jsem chtěl vyzkoušet ještě jednu technickou výzvu, a to rozdělení 16MB paměti Flash v ESP32-S3 tak, aby z jednoho čipu mohly nezávisle startovat dva různé programy (Dual-Boot) \[22\]. Jako druhý program jsem zvolil klasickou 3D hru DOOM, jejíž běh na ESP32-S3 jsem viděl v ukázkách na internetu. Samotný herní engine jsem neprogramoval, ale vycházel jsem z open-source projektu doomgeneric \[23\] a volně šířitelné verze herních dat (*doom1.wad*), ke kterým jsem doprogramoval napojení na ovládání přes stávající UART protokol (tak, aby na dolním ESP32 mohl běžet stále stejný kód).   
+Na závěr projektu jsem chtěl vyzkoušet ještě jednu technickou výzvu, a to rozdělení 16MB paměti Flash v ESP32-S3 tak, aby z jednoho čipu mohly nezávisle startovat dva různé programy (Dual-Boot) \[22\]. Jako druhý program jsem zvolil klasickou 3D hru DOOM, jejíž běh na ESP32 jsem viděl v ukázkách na internetu. Samotný herní engine jsem neprogramoval, ale vycházel jsem z open-source projektu doomgeneric \[23\] a volně šířitelné verze herních dat (*doom1.wad*), ke kterým jsem pomocí AI doprogramoval napojení na ovládání přes stávající UART protokol (tak, aby na dolním ESP32 mohl běžet stále stejný kód).   
 Aby hra mohla využít plný výpočetní potenciál čipu ESP32-S3, nesmí jeho procesorová jádra na pozadí zatěžovat další úlohy, jako je správa Wi-Fi připojení nebo obsluha senzorů. Z toho důvodu je velmi efektivní využít Dual-Boot a vyhrazený oddíl, díky kterému může hra DOOM běžet na zcela čistém firmwaru s maximálním množstvím volné paměti RAM a nerušeným výkonem procesoru. Pro nabootování této hry je nutné mít zapnuté oba páčkové spínače (SW1 a SW2) a zároveň na 1,5 sekundy podržet trojici tlačítek vlevo, střed a vpravo (LEFT, CENTER, RIGHT). Protože DOOM ihned po startu přepne bootovací oddíl zpět na hlavní firmware, podržením tlačítka INFO na jednu sekundu (nebo resetem) se kufřík vždy spolehlivě vrátí do hlavního režimu.  
 ![][image20]  
 *Obrázek 6-7: Hra DOOM*
@@ -392,14 +393,16 @@ Aby hra mohla využít plný výpočetní potenciál čipu ESP32-S3, nesmí jeho
 ### 6.3 Webové rozhraní
 
 Velkou výhodou čipu ESP32-S3 oproti Arduinu, použitému v práci z VUT \[1\], je integrovaný Wi-Fi modul. Horní deska proto po startu vytváří vlastní otevřenou bezdrátovou síť (Access Point) s názvem ESP-Demo-Box na pevné IP adrese 192.168.4.1, ke které se mohou současně připojit až čtyři mobilní telefony. Aby si uživatelé nemuseli ručně zadávat název sítě ani opisovat IP adresu, vykresluje režim Wi-Fi připojení přímo na TFT displeji QR kód, popřípadě je na boku panelu umístěn NFC tag. Současně na čipu běží jednoduchý DNS server v režimu Captive Portal, který přesměrovává síťové dotazy připojeného telefonu přímo na tuto adresu. Díky tomu se u většiny moderních smartphonů otevře ovládací stránka automaticky hned po připojení k síti.  
-Zdrojové soubory webu (*index.html*, *style.css* a *script.js*) nejsou při startu načítány do operační paměti RAM, ale jsou zapsány jako textové konstanty v hlavičkovém souboru *WebPages.h* s klíčovým slovem PROGMEM. Kompilátor je díky tomu ponechává přímo v 16MB paměti Flash, odkud je asynchronní webový server čte až při požadavku prohlížeče. Samotná živá komunikace po načtení stránky neprobíhá pomalým opakováním HTTP dotazů, ale přes trvale otevřený obousměrný kanál WebSocket \[24\]. Horní panel každých 100 ms rozesílá všem připojeným klientům krátký JSON balíček \[25\] s aktuálními hodnotami senzorů a opačným směrem přijímá jejich povely.  
-Rozhraní v telefonu je rozděleno do tří přehledných záložek: Telemetrie zobrazuje živé údaje ze senzorů, stav Wi-Fi radaru a grafy historie měření, záložka Ovládání slouží k přepínání režimů i řízení serv, LED pásku, bzučáku a virtuálního joysticku, a záložka Systém poskytuje základní diagnostiku (dobu běhu, volnou RAM a počet připojených klientů). Konflikt mezi ovládáním z telefonu a fyzickými prvky na panelu je řešen jednoduchým pravidlem: přednost má vždy ten, kdo hodnotu naposledy změnil (po odstranění šumu ze senzorů).  
+Zdrojové soubory webu (*index.html*, *style.css* a *script.js*) nejsou při startu načítány do operační paměti RAM, ale jsou zapsány jako textové konstanty v hlavičkovém souboru *WebPages.h* s klíčovým slovem PROGMEM. Kompilátor je díky tomu ponechává přímo v 16MB paměti Flash, odkud je webový server čte až při požadavku prohlížeče. Samotná živá komunikace po načtení stránky neprobíhá pomalým opakováním HTTP dotazů, ale přes trvale otevřený obousměrný kanál WebSocket \[24\]. Horní panel každých 100 ms rozesílá všem připojeným klientům krátký JSON balíček \[25\] s aktuálními hodnotami senzorů a opačným směrem přijímá jejich povely.  
+Rozhraní v telefonu je rozděleno do tří přehledných záložek: Telemetrie zobrazuje živé údaje ze senzorů, stav Wi-Fi radaru a grafy historie měření, záložka Ovládání slouží k přepínání režimů i řízení serv, LED pásku, bzučáku a virtuálního joysticku, a záložka Systém poskytuje základní informace (dobu běhu, volnou RAM a počet připojených klientů). Konflikt mezi ovládáním z telefonu a fyzickými prvky na panelu je řešen jednoduchým pravidlem: přednost má vždy ten, kdo hodnotu naposledy změnil (po odstranění šumu ze senzorů).  
 ![][image21]![][image22]  
 *Obrázek 6-8: Web (vlevo Ovládání, vpravo Telemetrie)*
 
 ## 7 Závěr
 
-Cílem maturitní práce bylo navrhnout a zkonstruovat přenosný výukový a prezentační kufřík ESP-Demo-Box inspirovaný předlohou z VUT \[1\], avšak postavený na výkonnějších mikrokontrolérech ESP32. Všechny stanovené cíle se podařilo splnit: vznikla modulární 3D tištěná konstrukce s vlastním elektrickým zapojením a odděleným napájením, dvouprocesorový firmware s binární komunikací po UARTu, patnáct provozních režimů včetně Wi-Fi radaru a vlastních her s autopilotem, Dual-Boot hra DOOM i mobilní webové rozhraní. 
+Kufřík ESP-Demo-Box se mi podařilo postavit, zapojit i naprogramovat, a splnil jsem tak hlavní cíl z úvodu. Vzniklo přenosné zařízení, které je oproti předloze z VUT \[1\] modernější, interaktivnější a má zdokumentované zapojení i ukázky kódu pro kroužek robotiky. Kufřík byl už během realizace použit na dnech otevřených dveří a bude možné ho stejně využívat i nadále.  
+Práce na projektu mi zlepšila dovednosti v 3D modelování v programu Onshape, procvičil jsem si programování a zjistil mnoho nového o možnostech čipů ESP32. Narazil jsem i na několik problémů, které se povedlo vyřešit, například společný reset obou desek přes Schottkyho diody nebo přemapování pinů kvůli paměti PSRAM. Celkově jsem rád, že jsem se vyhnul většímu počtu slepých uliček. Zpětně bych jen do roštu doplnil úchytky na kabely a na shieldech vyvedl pinové lišty spíše do stran než nahoru, aby kabeláž působila přehledněji.  
+Myslím si, že mě projekt posunul dál a získané zkušenosti snad uplatním v budoucích projektech. Věřím, že kufřík ve škole dobře poslouží a pomůže ve studentech vzbudit zájem o elektrotechniku a mikrokontroléry.
 
 ## Citovaná literatura
 
