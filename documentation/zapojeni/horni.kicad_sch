@@ -11322,7 +11322,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "75957ac2-d3e4-4f5a-9b18-7e1f730064c4")
-		(property "Reference" "D5"
+		(property "Reference" "D8"
 			(at 267.0175 19.05 0)
 			(effects
 				(font
@@ -11383,7 +11383,7 @@
 		(instances
 			(project "zapojeni"
 				(path "/c1f1ed23-fc88-4b61-8a93-13c137e6b4b3/1f0f51d0-0749-412e-a886-fb216bd3d813"
-					(reference "D5")
+					(reference "D8")
 					(unit 1)
 				)
 			)
@@ -11754,7 +11754,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "85e9afd8-9f91-4769-bdc5-b36b2a95e46f")
-		(property "Reference" "D1"
+		(property "Reference" "D6"
 			(at 175.5775 19.05 0)
 			(effects
 				(font
@@ -11815,7 +11815,7 @@
 		(instances
 			(project "zapojeni"
 				(path "/c1f1ed23-fc88-4b61-8a93-13c137e6b4b3/1f0f51d0-0749-412e-a886-fb216bd3d813"
-					(reference "D1")
+					(reference "D6")
 					(unit 1)
 				)
 			)
@@ -12172,7 +12172,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "a3daeec7-1f90-471e-9f89-3449db60b0a1")
-		(property "Reference" "D4"
+		(property "Reference" "D7"
 			(at 222.504 19.05 0)
 			(effects
 				(font
@@ -12233,7 +12233,7 @@
 		(instances
 			(project "zapojeni"
 				(path "/c1f1ed23-fc88-4b61-8a93-13c137e6b4b3/1f0f51d0-0749-412e-a886-fb216bd3d813"
-					(reference "D4")
+					(reference "D7")
 					(unit 1)
 				)
 			)
